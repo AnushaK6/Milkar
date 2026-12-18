@@ -1,0 +1,119 @@
+export type Role = 'creator' | 'admin' | 'member';
+export type TaskStatus = 'open' | 'claimed' | 'done' | 'approved' | 'help_requested' | 'cancelled' | 'needs_fixing' | 'escalated';
+export type Priority = 'high' | 'medium' | 'low';
+export type ProofType = 'none' | 'note' | 'voice' | 'photo';
+export type ExpenseStatus = 'pending' | 'approved' | 'approved_different' | 'declined' | 'settled';
+
+export interface User {
+  userId: string;
+  email: string;
+  name: string;
+  phone?: string;
+  preferredLanguage: string;
+  phoneVisibility: 'admins' | 'all' | 'none';
+  kudosCount?: number;
+}
+
+export interface Event {
+  eventId: string;
+  name: string;
+  date: string;
+  place: string;
+  description?: string;
+  inviteCode: string;
+  status: 'active' | 'ended';
+  createdBy: string;
+  createdAt: string;
+  role?: Role;
+  memberStatus?: string;
+}
+
+export interface Member {
+  userId: string;
+  name: string;
+  email: string;
+  phone?: string;
+  preferredLanguage?: string;
+  role: Role;
+  status: 'pending' | 'approved';
+  joinedAt?: string;
+}
+
+export interface Task {
+  taskId: string;
+  eventId: string;
+  title: string;
+  description: string;
+  displayTitle?: string;
+  displayDescription?: string;
+  priority: Priority;
+  deadline?: string;
+  location?: string;
+  peopleNeeded: number;
+  proofType: ProofType;
+  status: TaskStatus;
+  claimedCount: number;
+  claimedBy: string[];
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  translations?: Record<string, { title: string; description: string }>;
+  proof?: { note?: string; voiceNoteUrl?: string; photoUrl?: string };
+  comments?: Comment[];
+  photoFlagged?: boolean;
+  helpRequest?: { requestedBy: string; reason: string; additionalPeople: number };
+  isFollowUp?: boolean;
+  parentTaskId?: string;
+  kudos?: boolean;
+  editHistory?: Array<{ editedBy: string; editedAt: string; changes: Record<string, unknown> }>;
+}
+
+export interface Comment {
+  commentId: string;
+  userId: string;
+  userName: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface Notification {
+  updateId: string;
+  userId?: string;
+  eventId?: string;
+  type: string;
+  message?: string;
+  text?: string;
+  read: boolean;
+  createdAt: string;
+  metadata?: Record<string, unknown>;
+  pinned?: boolean;
+  userName?: string;
+}
+
+export interface Expense {
+  expenseId: string;
+  taskId: string;
+  eventId: string;
+  requestedBy: string;
+  amount: number;
+  reason: string;
+  status: ExpenseStatus;
+  approvedAmount?: number;
+  amountSpent?: number;
+  receiptUrl?: string;
+  overspent?: boolean;
+  duplicateFlag?: boolean;
+  createdAt: string;
+  settledAt?: string;
+}
+
+export interface AISuggestion {
+  title: string;
+  description: string;
+  priority: Priority;
+  deadline?: string;
+  location?: string;
+  peopleNeeded: number;
+  proofType: ProofType;
+  confidence: 'high' | 'medium' | 'low';
+}
