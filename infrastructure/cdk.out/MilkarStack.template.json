@@ -1,0 +1,5762 @@
+{
+ "Description": "Milkar — Volunteer Event Task Manager",
+ "Resources": {
+  "UserPool6BA7E5F2": {
+   "Type": "AWS::Cognito::UserPool",
+   "Properties": {
+    "AccountRecoverySetting": {
+     "RecoveryMechanisms": [
+      {
+       "Name": "verified_email",
+       "Priority": 1
+      }
+     ]
+    },
+    "AdminCreateUserConfig": {
+     "AllowAdminCreateUserOnly": false
+    },
+    "AutoVerifiedAttributes": [
+     "email"
+    ],
+    "EmailVerificationMessage": "The verification code to your new account is {####}",
+    "EmailVerificationSubject": "Verify your new account",
+    "LambdaConfig": {
+     "PostConfirmation": {
+      "Fn::GetAtt": [
+       "AuthFnE7829713",
+       "Arn"
+      ]
+     }
+    },
+    "Policies": {
+     "PasswordPolicy": {
+      "MinimumLength": 8,
+      "RequireLowercase": false,
+      "RequireNumbers": false,
+      "RequireSymbols": false,
+      "RequireUppercase": false
+     }
+    },
+    "Schema": [
+     {
+      "Mutable": true,
+      "Name": "name",
+      "Required": true
+     },
+     {
+      "Mutable": true,
+      "Name": "phone_number",
+      "Required": false
+     },
+     {
+      "AttributeDataType": "String",
+      "Mutable": true,
+      "Name": "preferred_language"
+     },
+     {
+      "AttributeDataType": "String",
+      "Mutable": true,
+      "Name": "phone_visibility"
+     }
+    ],
+    "SmsVerificationMessage": "The verification code to your new account is {####}",
+    "UserPoolName": "milkar-users",
+    "UsernameAttributes": [
+     "email"
+    ],
+    "VerificationMessageTemplate": {
+     "DefaultEmailOption": "CONFIRM_WITH_CODE",
+     "EmailMessage": "The verification code to your new account is {####}",
+     "EmailSubject": "Verify your new account",
+     "SmsMessage": "The verification code to your new account is {####}"
+    }
+   },
+   "UpdateReplacePolicy": "Retain",
+   "DeletionPolicy": "Retain",
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/UserPool/Resource"
+   }
+  },
+  "UserPoolClient2F5918F7": {
+   "Type": "AWS::Cognito::UserPoolClient",
+   "Properties": {
+    "AllowedOAuthFlows": [
+     "implicit",
+     "code"
+    ],
+    "AllowedOAuthFlowsUserPoolClient": true,
+    "AllowedOAuthScopes": [
+     "profile",
+     "phone",
+     "email",
+     "openid",
+     "aws.cognito.signin.user.admin"
+    ],
+    "CallbackURLs": [
+     "https://example.com"
+    ],
+    "ClientName": "milkar-web",
+    "ExplicitAuthFlows": [
+     "ALLOW_USER_PASSWORD_AUTH",
+     "ALLOW_ADMIN_USER_PASSWORD_AUTH",
+     "ALLOW_USER_SRP_AUTH",
+     "ALLOW_REFRESH_TOKEN_AUTH"
+    ],
+    "GenerateSecret": false,
+    "PreventUserExistenceErrors": "ENABLED",
+    "SupportedIdentityProviders": [
+     "COGNITO"
+    ],
+    "UserPoolId": {
+     "Ref": "UserPool6BA7E5F2"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/UserPoolClient/Resource"
+   }
+  },
+  "UsersTable9725E9C8": {
+   "Type": "AWS::DynamoDB::Table",
+   "Properties": {
+    "AttributeDefinitions": [
+     {
+      "AttributeName": "userId",
+      "AttributeType": "S"
+     }
+    ],
+    "BillingMode": "PAY_PER_REQUEST",
+    "KeySchema": [
+     {
+      "AttributeName": "userId",
+      "KeyType": "HASH"
+     }
+    ],
+    "TableName": "milkar-users"
+   },
+   "UpdateReplacePolicy": "Retain",
+   "DeletionPolicy": "Retain",
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/UsersTable/Resource"
+   }
+  },
+  "EventsTableD24865E5": {
+   "Type": "AWS::DynamoDB::Table",
+   "Properties": {
+    "AttributeDefinitions": [
+     {
+      "AttributeName": "eventId",
+      "AttributeType": "S"
+     }
+    ],
+    "BillingMode": "PAY_PER_REQUEST",
+    "KeySchema": [
+     {
+      "AttributeName": "eventId",
+      "KeyType": "HASH"
+     }
+    ],
+    "TableName": "milkar-events"
+   },
+   "UpdateReplacePolicy": "Retain",
+   "DeletionPolicy": "Retain",
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/EventsTable/Resource"
+   }
+  },
+  "MembersTableF1AE6D26": {
+   "Type": "AWS::DynamoDB::Table",
+   "Properties": {
+    "AttributeDefinitions": [
+     {
+      "AttributeName": "eventId",
+      "AttributeType": "S"
+     },
+     {
+      "AttributeName": "userId",
+      "AttributeType": "S"
+     }
+    ],
+    "BillingMode": "PAY_PER_REQUEST",
+    "GlobalSecondaryIndexes": [
+     {
+      "IndexName": "userId-index",
+      "KeySchema": [
+       {
+        "AttributeName": "userId",
+        "KeyType": "HASH"
+       }
+      ],
+      "Projection": {
+       "ProjectionType": "ALL"
+      }
+     }
+    ],
+    "KeySchema": [
+     {
+      "AttributeName": "eventId",
+      "KeyType": "HASH"
+     },
+     {
+      "AttributeName": "userId",
+      "KeyType": "RANGE"
+     }
+    ],
+    "TableName": "milkar-members"
+   },
+   "UpdateReplacePolicy": "Retain",
+   "DeletionPolicy": "Retain",
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/MembersTable/Resource"
+   }
+  },
+  "TasksTable88911DC5": {
+   "Type": "AWS::DynamoDB::Table",
+   "Properties": {
+    "AttributeDefinitions": [
+     {
+      "AttributeName": "taskId",
+      "AttributeType": "S"
+     },
+     {
+      "AttributeName": "eventId",
+      "AttributeType": "S"
+     }
+    ],
+    "BillingMode": "PAY_PER_REQUEST",
+    "GlobalSecondaryIndexes": [
+     {
+      "IndexName": "eventId-index",
+      "KeySchema": [
+       {
+        "AttributeName": "eventId",
+        "KeyType": "HASH"
+       }
+      ],
+      "Projection": {
+       "ProjectionType": "ALL"
+      }
+     }
+    ],
+    "KeySchema": [
+     {
+      "AttributeName": "taskId",
+      "KeyType": "HASH"
+     }
+    ],
+    "TableName": "milkar-tasks",
+    "TimeToLiveSpecification": {
+     "AttributeName": "ttl",
+     "Enabled": true
+    }
+   },
+   "UpdateReplacePolicy": "Retain",
+   "DeletionPolicy": "Retain",
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/TasksTable/Resource"
+   }
+  },
+  "ClaimsTableD23EAB22": {
+   "Type": "AWS::DynamoDB::Table",
+   "Properties": {
+    "AttributeDefinitions": [
+     {
+      "AttributeName": "taskId",
+      "AttributeType": "S"
+     },
+     {
+      "AttributeName": "userId",
+      "AttributeType": "S"
+     }
+    ],
+    "BillingMode": "PAY_PER_REQUEST",
+    "KeySchema": [
+     {
+      "AttributeName": "taskId",
+      "KeyType": "HASH"
+     },
+     {
+      "AttributeName": "userId",
+      "KeyType": "RANGE"
+     }
+    ],
+    "TableName": "milkar-claims"
+   },
+   "UpdateReplacePolicy": "Retain",
+   "DeletionPolicy": "Retain",
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/ClaimsTable/Resource"
+   }
+  },
+  "UpdatesTableAB0A8B4D": {
+   "Type": "AWS::DynamoDB::Table",
+   "Properties": {
+    "AttributeDefinitions": [
+     {
+      "AttributeName": "updateId",
+      "AttributeType": "S"
+     },
+     {
+      "AttributeName": "targetId",
+      "AttributeType": "S"
+     }
+    ],
+    "BillingMode": "PAY_PER_REQUEST",
+    "GlobalSecondaryIndexes": [
+     {
+      "IndexName": "targetId-index",
+      "KeySchema": [
+       {
+        "AttributeName": "targetId",
+        "KeyType": "HASH"
+       }
+      ],
+      "Projection": {
+       "ProjectionType": "ALL"
+      }
+     }
+    ],
+    "KeySchema": [
+     {
+      "AttributeName": "updateId",
+      "KeyType": "HASH"
+     }
+    ],
+    "TableName": "milkar-updates",
+    "TimeToLiveSpecification": {
+     "AttributeName": "ttl",
+     "Enabled": true
+    }
+   },
+   "UpdateReplacePolicy": "Retain",
+   "DeletionPolicy": "Retain",
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/UpdatesTable/Resource"
+   }
+  },
+  "TranslationsTableD197341B": {
+   "Type": "AWS::DynamoDB::Table",
+   "Properties": {
+    "AttributeDefinitions": [
+     {
+      "AttributeName": "cacheKey",
+      "AttributeType": "S"
+     }
+    ],
+    "BillingMode": "PAY_PER_REQUEST",
+    "KeySchema": [
+     {
+      "AttributeName": "cacheKey",
+      "KeyType": "HASH"
+     }
+    ],
+    "TableName": "milkar-translations"
+   },
+   "UpdateReplacePolicy": "Retain",
+   "DeletionPolicy": "Retain",
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/TranslationsTable/Resource"
+   }
+  },
+  "ExpensesTableD91D50C8": {
+   "Type": "AWS::DynamoDB::Table",
+   "Properties": {
+    "AttributeDefinitions": [
+     {
+      "AttributeName": "expenseId",
+      "AttributeType": "S"
+     },
+     {
+      "AttributeName": "taskId",
+      "AttributeType": "S"
+     }
+    ],
+    "BillingMode": "PAY_PER_REQUEST",
+    "GlobalSecondaryIndexes": [
+     {
+      "IndexName": "taskId-index",
+      "KeySchema": [
+       {
+        "AttributeName": "taskId",
+        "KeyType": "HASH"
+       }
+      ],
+      "Projection": {
+       "ProjectionType": "ALL"
+      }
+     }
+    ],
+    "KeySchema": [
+     {
+      "AttributeName": "expenseId",
+      "KeyType": "HASH"
+     }
+    ],
+    "TableName": "milkar-expenses"
+   },
+   "UpdateReplacePolicy": "Retain",
+   "DeletionPolicy": "Retain",
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/ExpensesTable/Resource"
+   }
+  },
+  "MediaBucketBCBB02BA": {
+   "Type": "AWS::S3::Bucket",
+   "Properties": {
+    "BucketName": "milkar-media-423775198772",
+    "CorsConfiguration": {
+     "CorsRules": [
+      {
+       "AllowedHeaders": [
+        "*"
+       ],
+       "AllowedMethods": [
+        "GET",
+        "PUT",
+        "POST"
+       ],
+       "AllowedOrigins": [
+        "*"
+       ],
+       "MaxAge": 3000
+      }
+     ]
+    },
+    "LifecycleConfiguration": {
+     "Rules": [
+      {
+       "ExpirationInDays": 180,
+       "Id": "ExpireEventMedia",
+       "Prefix": "events/",
+       "Status": "Enabled"
+      }
+     ]
+    },
+    "PublicAccessBlockConfiguration": {
+     "BlockPublicAcls": true,
+     "BlockPublicPolicy": true,
+     "IgnorePublicAcls": true,
+     "RestrictPublicBuckets": true
+    }
+   },
+   "UpdateReplacePolicy": "Retain",
+   "DeletionPolicy": "Retain",
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/MediaBucket/Resource"
+   }
+  },
+  "NotificationsTopicE4AF40A8": {
+   "Type": "AWS::SNS::Topic",
+   "Properties": {
+    "TopicName": "milkar-notifications"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/NotificationsTopic/Resource"
+   }
+  },
+  "SharedLayer27DFABF0": {
+   "Type": "AWS::Lambda::LayerVersion",
+   "Properties": {
+    "CompatibleRuntimes": [
+     "nodejs20.x"
+    ],
+    "Content": {
+     "S3Bucket": "cdk-hnb659fds-assets-423775198772-ap-southeast-2",
+     "S3Key": "9c5b25cf75b12201a1317c876790f3b33210045514f753078c5c717a4c743c20.zip"
+    },
+    "Description": "Shared utilities and AWS SDK clients",
+    "LayerName": "milkar-shared"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/SharedLayer/Resource",
+    "aws:asset:path": "asset.9c5b25cf75b12201a1317c876790f3b33210045514f753078c5c717a4c743c20",
+    "aws:asset:is-bundled": false,
+    "aws:asset:property": "Content"
+   }
+  },
+  "LambdaRole3A44B857": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Statement": [
+      {
+       "Action": "sts:AssumeRole",
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "lambda.amazonaws.com"
+       }
+      }
+     ],
+     "Version": "2012-10-17"
+    },
+    "ManagedPolicyArns": [
+     {
+      "Fn::Join": [
+       "",
+       [
+        "arn:",
+        {
+         "Ref": "AWS::Partition"
+        },
+        ":iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+       ]
+      ]
+     }
+    ]
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/LambdaRole/Resource"
+   }
+  },
+  "LambdaRoleDefaultPolicy75625A82": {
+   "Type": "AWS::IAM::Policy",
+   "Properties": {
+    "PolicyDocument": {
+     "Statement": [
+      {
+       "Action": [
+        "bedrock:InvokeModel",
+        "bedrock:InvokeModelWithResponseStream",
+        "cognito-idp:AdminDeleteUser",
+        "cognito-idp:AdminGetUser",
+        "cognito-idp:AdminUpdateUserAttributes",
+        "dynamodb:*",
+        "polly:SynthesizeSpeech",
+        "rekognition:DetectFaces",
+        "ses:SendEmail",
+        "ses:SendRawEmail",
+        "sns:Publish",
+        "states:StartExecution",
+        "states:StopExecution",
+        "transcribe:GetTranscriptionJob",
+        "transcribe:StartTranscriptionJob",
+        "translate:TranslateText"
+       ],
+       "Effect": "Allow",
+       "Resource": "*"
+      },
+      {
+       "Action": [
+        "s3:DeleteObject",
+        "s3:GetObject",
+        "s3:PutObject"
+       ],
+       "Effect": "Allow",
+       "Resource": {
+        "Fn::Join": [
+         "",
+         [
+          {
+           "Fn::GetAtt": [
+            "MediaBucketBCBB02BA",
+            "Arn"
+           ]
+          },
+          "/*"
+         ]
+        ]
+       }
+      }
+     ],
+     "Version": "2012-10-17"
+    },
+    "PolicyName": "LambdaRoleDefaultPolicy75625A82",
+    "Roles": [
+     {
+      "Ref": "LambdaRole3A44B857"
+     }
+    ]
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/LambdaRole/DefaultPolicy/Resource"
+   }
+  },
+  "SchedulerFn3B629EAE": {
+   "Type": "AWS::Lambda::Function",
+   "Properties": {
+    "Code": {
+     "S3Bucket": "cdk-hnb659fds-assets-423775198772-ap-southeast-2",
+     "S3Key": "f53e171c6d226ae6803c843af237a1a0b373969f71bc9bedf1c60ef195297b4e.zip"
+    },
+    "Environment": {
+     "Variables": {
+      "USERS_TABLE": {
+       "Ref": "UsersTable9725E9C8"
+      },
+      "EVENTS_TABLE": {
+       "Ref": "EventsTableD24865E5"
+      },
+      "MEMBERS_TABLE": {
+       "Ref": "MembersTableF1AE6D26"
+      },
+      "TASKS_TABLE": {
+       "Ref": "TasksTable88911DC5"
+      },
+      "CLAIMS_TABLE": {
+       "Ref": "ClaimsTableD23EAB22"
+      },
+      "UPDATES_TABLE": {
+       "Ref": "UpdatesTableAB0A8B4D"
+      },
+      "TRANSLATIONS_TABLE": {
+       "Ref": "TranslationsTableD197341B"
+      },
+      "EXPENSES_TABLE": {
+       "Ref": "ExpensesTableD91D50C8"
+      },
+      "MEDIA_BUCKET": {
+       "Ref": "MediaBucketBCBB02BA"
+      },
+      "REGION": "ap-southeast-2",
+      "NOTIFICATIONS_TOPIC_ARN": {
+       "Ref": "NotificationsTopicE4AF40A8"
+      },
+      "SES_FROM_EMAIL": "pvindhya2005@gmail.com",
+      "STATE_MACHINE_ARN": "arn:aws:states:ap-southeast-2:423775198772:stateMachine:milkar-task-lifecycle"
+     }
+    },
+    "FunctionName": "milkar-scheduler",
+    "Handler": "index.handler",
+    "Layers": [
+     {
+      "Ref": "SharedLayer27DFABF0"
+     }
+    ],
+    "MemorySize": 256,
+    "Role": {
+     "Fn::GetAtt": [
+      "LambdaRole3A44B857",
+      "Arn"
+     ]
+    },
+    "Runtime": "nodejs20.x",
+    "Timeout": 60
+   },
+   "DependsOn": [
+    "LambdaRoleDefaultPolicy75625A82",
+    "LambdaRole3A44B857"
+   ],
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/SchedulerFn/Resource",
+    "aws:asset:path": "asset.f53e171c6d226ae6803c843af237a1a0b373969f71bc9bedf1c60ef195297b4e",
+    "aws:asset:is-bundled": false,
+    "aws:asset:property": "Code"
+   }
+  },
+  "TaskLifecycleRole664A7C6E": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Statement": [
+      {
+       "Action": "sts:AssumeRole",
+       "Condition": {
+        "ArnLike": {
+         "aws:SourceArn": {
+          "Fn::Join": [
+           "",
+           [
+            "arn:",
+            {
+             "Ref": "AWS::Partition"
+            },
+            ":states:ap-southeast-2:423775198772:stateMachine:*"
+           ]
+          ]
+         }
+        }
+       },
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "states.amazonaws.com"
+       }
+      }
+     ],
+     "Version": "2012-10-17"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/TaskLifecycle/Role/Resource"
+   }
+  },
+  "TaskLifecycleRoleDefaultPolicyB4BFC032": {
+   "Type": "AWS::IAM::Policy",
+   "Properties": {
+    "PolicyDocument": {
+     "Statement": [
+      {
+       "Action": "lambda:InvokeFunction",
+       "Effect": "Allow",
+       "Resource": [
+        {
+         "Fn::GetAtt": [
+          "SchedulerFn3B629EAE",
+          "Arn"
+         ]
+        },
+        {
+         "Fn::Join": [
+          "",
+          [
+           {
+            "Fn::GetAtt": [
+             "SchedulerFn3B629EAE",
+             "Arn"
+            ]
+           },
+           ":*"
+          ]
+         ]
+        }
+       ]
+      }
+     ],
+     "Version": "2012-10-17"
+    },
+    "PolicyName": "TaskLifecycleRoleDefaultPolicyB4BFC032",
+    "Roles": [
+     {
+      "Ref": "TaskLifecycleRole664A7C6E"
+     }
+    ]
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/TaskLifecycle/Role/DefaultPolicy/Resource"
+   }
+  },
+  "TaskLifecycle0744A3F7": {
+   "Type": "AWS::StepFunctions::StateMachine",
+   "Properties": {
+    "DefinitionString": {
+     "Fn::Join": [
+      "",
+      [
+       "{\"StartAt\":\"WaitForClaim\",\"States\":{\"WaitForClaim\":{\"Type\":\"Wait\",\"SecondsPath\":\"$.waitSeconds\",\"Next\":\"CheckTaskStatus\"},\"CheckTaskStatus\":{\"Next\":\"RouteByStatus\",\"Retry\":[{\"ErrorEquals\":[\"Lambda.ClientExecutionTimeoutException\",\"Lambda.ServiceException\",\"Lambda.AWSLambdaException\",\"Lambda.SdkClientException\"],\"IntervalSeconds\":2,\"MaxAttempts\":6,\"BackoffRate\":2}],\"Type\":\"Task\",\"ResultPath\":\"$.checkResult\",\"Resource\":\"arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":states:::lambda:invoke\",\"Parameters\":{\"FunctionName\":\"",
+       {
+        "Fn::GetAtt": [
+         "SchedulerFn3B629EAE",
+         "Arn"
+        ]
+       },
+       "\",\"Payload\":{\"action\":\"CHECK_STATUS\",\"taskId.$\":\"$.taskId\",\"eventId.$\":\"$.eventId\"}}},\"WaitAfterReminder\":{\"Type\":\"Wait\",\"Seconds\":3600,\"Next\":\"CheckTaskStatus\"},\"SendReminder\":{\"Next\":\"WaitAfterReminder\",\"Retry\":[{\"ErrorEquals\":[\"Lambda.ClientExecutionTimeoutException\",\"Lambda.ServiceException\",\"Lambda.AWSLambdaException\",\"Lambda.SdkClientException\"],\"IntervalSeconds\":2,\"MaxAttempts\":6,\"BackoffRate\":2}],\"Type\":\"Task\",\"ResultPath\":null,\"Resource\":\"arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":states:::lambda:invoke\",\"Parameters\":{\"FunctionName\":\"",
+       {
+        "Fn::GetAtt": [
+         "SchedulerFn3B629EAE",
+         "Arn"
+        ]
+       },
+       "\",\"Payload\":{\"action\":\"SEND_REMINDER\",\"taskId.$\":\"$.taskId\",\"eventId.$\":\"$.eventId\"}}},\"RouteByStatus\":{\"Type\":\"Choice\",\"Choices\":[{\"Variable\":\"$.checkResult.Payload.status\",\"StringEquals\":\"SEND_REMINDER\",\"Next\":\"SendReminder\"},{\"Variable\":\"$.checkResult.Payload.status\",\"StringEquals\":\"ESCALATE\",\"Next\":\"Escalate\"},{\"Variable\":\"$.checkResult.Payload.status\",\"StringEquals\":\"DONE\",\"Next\":\"TaskComplete\"}],\"Default\":\"WaitAgain\"},\"WaitAgain\":{\"Type\":\"Wait\",\"Seconds\":7200,\"Next\":\"CheckTaskStatus\"},\"Escalate\":{\"Next\":\"TaskComplete\",\"Retry\":[{\"ErrorEquals\":[\"Lambda.ClientExecutionTimeoutException\",\"Lambda.ServiceException\",\"Lambda.AWSLambdaException\",\"Lambda.SdkClientException\"],\"IntervalSeconds\":2,\"MaxAttempts\":6,\"BackoffRate\":2}],\"Type\":\"Task\",\"ResultPath\":null,\"Resource\":\"arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":states:::lambda:invoke\",\"Parameters\":{\"FunctionName\":\"",
+       {
+        "Fn::GetAtt": [
+         "SchedulerFn3B629EAE",
+         "Arn"
+        ]
+       },
+       "\",\"Payload\":{\"action\":\"ESCALATE\",\"taskId.$\":\"$.taskId\",\"eventId.$\":\"$.eventId\"}}},\"TaskComplete\":{\"Type\":\"Succeed\"}},\"TimeoutSeconds\":604800}"
+      ]
+     ]
+    },
+    "RoleArn": {
+     "Fn::GetAtt": [
+      "TaskLifecycleRole664A7C6E",
+      "Arn"
+     ]
+    },
+    "StateMachineName": "milkar-task-lifecycle"
+   },
+   "DependsOn": [
+    "TaskLifecycleRoleDefaultPolicyB4BFC032",
+    "TaskLifecycleRole664A7C6E"
+   ],
+   "UpdateReplacePolicy": "Delete",
+   "DeletionPolicy": "Delete",
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/TaskLifecycle/Resource"
+   }
+  },
+  "AuthFnE7829713": {
+   "Type": "AWS::Lambda::Function",
+   "Properties": {
+    "Code": {
+     "S3Bucket": "cdk-hnb659fds-assets-423775198772-ap-southeast-2",
+     "S3Key": "1841c3fdfcb8af909530723371599d595209e5afeb4ab1529a1014bf4d253a26.zip"
+    },
+    "Environment": {
+     "Variables": {
+      "USERS_TABLE": {
+       "Ref": "UsersTable9725E9C8"
+      },
+      "EVENTS_TABLE": {
+       "Ref": "EventsTableD24865E5"
+      },
+      "MEMBERS_TABLE": {
+       "Ref": "MembersTableF1AE6D26"
+      },
+      "TASKS_TABLE": {
+       "Ref": "TasksTable88911DC5"
+      },
+      "CLAIMS_TABLE": {
+       "Ref": "ClaimsTableD23EAB22"
+      },
+      "UPDATES_TABLE": {
+       "Ref": "UpdatesTableAB0A8B4D"
+      },
+      "TRANSLATIONS_TABLE": {
+       "Ref": "TranslationsTableD197341B"
+      },
+      "EXPENSES_TABLE": {
+       "Ref": "ExpensesTableD91D50C8"
+      },
+      "MEDIA_BUCKET": {
+       "Ref": "MediaBucketBCBB02BA"
+      },
+      "REGION": "ap-southeast-2",
+      "NOTIFICATIONS_TOPIC_ARN": {
+       "Ref": "NotificationsTopicE4AF40A8"
+      },
+      "SES_FROM_EMAIL": "pvindhya2005@gmail.com",
+      "STATE_MACHINE_ARN": {
+       "Ref": "TaskLifecycle0744A3F7"
+      }
+     }
+    },
+    "FunctionName": "milkar-auth",
+    "Handler": "index.handler",
+    "Layers": [
+     {
+      "Ref": "SharedLayer27DFABF0"
+     }
+    ],
+    "MemorySize": 256,
+    "Role": {
+     "Fn::GetAtt": [
+      "LambdaRole3A44B857",
+      "Arn"
+     ]
+    },
+    "Runtime": "nodejs20.x",
+    "Timeout": 30
+   },
+   "DependsOn": [
+    "LambdaRoleDefaultPolicy75625A82",
+    "LambdaRole3A44B857"
+   ],
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/AuthFn/Resource",
+    "aws:asset:path": "asset.1841c3fdfcb8af909530723371599d595209e5afeb4ab1529a1014bf4d253a26",
+    "aws:asset:is-bundled": false,
+    "aws:asset:property": "Code"
+   }
+  },
+  "AuthFnCognitoInvoke8EAF1380": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "AuthFnE7829713",
+      "Arn"
+     ]
+    },
+    "Principal": "cognito-idp.amazonaws.com",
+    "SourceArn": "arn:aws:cognito-idp:ap-southeast-2:423775198772:userpool/*"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/AuthFn/CognitoInvoke"
+   }
+  },
+  "ProfileFn28F379CF": {
+   "Type": "AWS::Lambda::Function",
+   "Properties": {
+    "Code": {
+     "S3Bucket": "cdk-hnb659fds-assets-423775198772-ap-southeast-2",
+     "S3Key": "1841c3fdfcb8af909530723371599d595209e5afeb4ab1529a1014bf4d253a26.zip"
+    },
+    "Environment": {
+     "Variables": {
+      "USERS_TABLE": {
+       "Ref": "UsersTable9725E9C8"
+      },
+      "EVENTS_TABLE": {
+       "Ref": "EventsTableD24865E5"
+      },
+      "MEMBERS_TABLE": {
+       "Ref": "MembersTableF1AE6D26"
+      },
+      "TASKS_TABLE": {
+       "Ref": "TasksTable88911DC5"
+      },
+      "CLAIMS_TABLE": {
+       "Ref": "ClaimsTableD23EAB22"
+      },
+      "UPDATES_TABLE": {
+       "Ref": "UpdatesTableAB0A8B4D"
+      },
+      "TRANSLATIONS_TABLE": {
+       "Ref": "TranslationsTableD197341B"
+      },
+      "EXPENSES_TABLE": {
+       "Ref": "ExpensesTableD91D50C8"
+      },
+      "MEDIA_BUCKET": {
+       "Ref": "MediaBucketBCBB02BA"
+      },
+      "REGION": "ap-southeast-2",
+      "NOTIFICATIONS_TOPIC_ARN": {
+       "Ref": "NotificationsTopicE4AF40A8"
+      },
+      "SES_FROM_EMAIL": "pvindhya2005@gmail.com",
+      "STATE_MACHINE_ARN": {
+       "Ref": "TaskLifecycle0744A3F7"
+      },
+      "USER_POOL_ID": {
+       "Ref": "UserPool6BA7E5F2"
+      },
+      "USER_POOL_CLIENT_ID": {
+       "Ref": "UserPoolClient2F5918F7"
+      }
+     }
+    },
+    "FunctionName": "milkar-profile",
+    "Handler": "profile.handler",
+    "Layers": [
+     {
+      "Ref": "SharedLayer27DFABF0"
+     }
+    ],
+    "MemorySize": 256,
+    "Role": {
+     "Fn::GetAtt": [
+      "LambdaRole3A44B857",
+      "Arn"
+     ]
+    },
+    "Runtime": "nodejs20.x",
+    "Timeout": 30
+   },
+   "DependsOn": [
+    "LambdaRoleDefaultPolicy75625A82",
+    "LambdaRole3A44B857"
+   ],
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/ProfileFn/Resource",
+    "aws:asset:path": "asset.1841c3fdfcb8af909530723371599d595209e5afeb4ab1529a1014bf4d253a26",
+    "aws:asset:is-bundled": false,
+    "aws:asset:property": "Code"
+   }
+  },
+  "EventsFn6D442CC4": {
+   "Type": "AWS::Lambda::Function",
+   "Properties": {
+    "Code": {
+     "S3Bucket": "cdk-hnb659fds-assets-423775198772-ap-southeast-2",
+     "S3Key": "d53c95fe3d7ea5fd10e60870b0ed645d4b6ef43b6041c7d136cf939cae797a7e.zip"
+    },
+    "Environment": {
+     "Variables": {
+      "USERS_TABLE": {
+       "Ref": "UsersTable9725E9C8"
+      },
+      "EVENTS_TABLE": {
+       "Ref": "EventsTableD24865E5"
+      },
+      "MEMBERS_TABLE": {
+       "Ref": "MembersTableF1AE6D26"
+      },
+      "TASKS_TABLE": {
+       "Ref": "TasksTable88911DC5"
+      },
+      "CLAIMS_TABLE": {
+       "Ref": "ClaimsTableD23EAB22"
+      },
+      "UPDATES_TABLE": {
+       "Ref": "UpdatesTableAB0A8B4D"
+      },
+      "TRANSLATIONS_TABLE": {
+       "Ref": "TranslationsTableD197341B"
+      },
+      "EXPENSES_TABLE": {
+       "Ref": "ExpensesTableD91D50C8"
+      },
+      "MEDIA_BUCKET": {
+       "Ref": "MediaBucketBCBB02BA"
+      },
+      "REGION": "ap-southeast-2",
+      "NOTIFICATIONS_TOPIC_ARN": {
+       "Ref": "NotificationsTopicE4AF40A8"
+      },
+      "SES_FROM_EMAIL": "pvindhya2005@gmail.com",
+      "STATE_MACHINE_ARN": {
+       "Ref": "TaskLifecycle0744A3F7"
+      }
+     }
+    },
+    "FunctionName": "milkar-events",
+    "Handler": "index.handler",
+    "Layers": [
+     {
+      "Ref": "SharedLayer27DFABF0"
+     }
+    ],
+    "MemorySize": 256,
+    "Role": {
+     "Fn::GetAtt": [
+      "LambdaRole3A44B857",
+      "Arn"
+     ]
+    },
+    "Runtime": "nodejs20.x",
+    "Timeout": 30
+   },
+   "DependsOn": [
+    "LambdaRoleDefaultPolicy75625A82",
+    "LambdaRole3A44B857"
+   ],
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/EventsFn/Resource",
+    "aws:asset:path": "asset.d53c95fe3d7ea5fd10e60870b0ed645d4b6ef43b6041c7d136cf939cae797a7e",
+    "aws:asset:is-bundled": false,
+    "aws:asset:property": "Code"
+   }
+  },
+  "TasksFnF798CBC2": {
+   "Type": "AWS::Lambda::Function",
+   "Properties": {
+    "Code": {
+     "S3Bucket": "cdk-hnb659fds-assets-423775198772-ap-southeast-2",
+     "S3Key": "f4a8b14571e09872b1c79a0dc8292bc4560aab77796bee886ea73444fecc3f98.zip"
+    },
+    "Environment": {
+     "Variables": {
+      "USERS_TABLE": {
+       "Ref": "UsersTable9725E9C8"
+      },
+      "EVENTS_TABLE": {
+       "Ref": "EventsTableD24865E5"
+      },
+      "MEMBERS_TABLE": {
+       "Ref": "MembersTableF1AE6D26"
+      },
+      "TASKS_TABLE": {
+       "Ref": "TasksTable88911DC5"
+      },
+      "CLAIMS_TABLE": {
+       "Ref": "ClaimsTableD23EAB22"
+      },
+      "UPDATES_TABLE": {
+       "Ref": "UpdatesTableAB0A8B4D"
+      },
+      "TRANSLATIONS_TABLE": {
+       "Ref": "TranslationsTableD197341B"
+      },
+      "EXPENSES_TABLE": {
+       "Ref": "ExpensesTableD91D50C8"
+      },
+      "MEDIA_BUCKET": {
+       "Ref": "MediaBucketBCBB02BA"
+      },
+      "REGION": "ap-southeast-2",
+      "NOTIFICATIONS_TOPIC_ARN": {
+       "Ref": "NotificationsTopicE4AF40A8"
+      },
+      "SES_FROM_EMAIL": "pvindhya2005@gmail.com",
+      "STATE_MACHINE_ARN": {
+       "Ref": "TaskLifecycle0744A3F7"
+      }
+     }
+    },
+    "FunctionName": "milkar-tasks",
+    "Handler": "index.handler",
+    "Layers": [
+     {
+      "Ref": "SharedLayer27DFABF0"
+     }
+    ],
+    "MemorySize": 256,
+    "Role": {
+     "Fn::GetAtt": [
+      "LambdaRole3A44B857",
+      "Arn"
+     ]
+    },
+    "Runtime": "nodejs20.x",
+    "Timeout": 60
+   },
+   "DependsOn": [
+    "LambdaRoleDefaultPolicy75625A82",
+    "LambdaRole3A44B857"
+   ],
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/TasksFn/Resource",
+    "aws:asset:path": "asset.f4a8b14571e09872b1c79a0dc8292bc4560aab77796bee886ea73444fecc3f98",
+    "aws:asset:is-bundled": false,
+    "aws:asset:property": "Code"
+   }
+  },
+  "ReviewsFnD7CB0FDB": {
+   "Type": "AWS::Lambda::Function",
+   "Properties": {
+    "Code": {
+     "S3Bucket": "cdk-hnb659fds-assets-423775198772-ap-southeast-2",
+     "S3Key": "2ee8ad218ad44384b2f2a082e1f1b015fd94061af2502a2fc3745335a747b7c0.zip"
+    },
+    "Environment": {
+     "Variables": {
+      "USERS_TABLE": {
+       "Ref": "UsersTable9725E9C8"
+      },
+      "EVENTS_TABLE": {
+       "Ref": "EventsTableD24865E5"
+      },
+      "MEMBERS_TABLE": {
+       "Ref": "MembersTableF1AE6D26"
+      },
+      "TASKS_TABLE": {
+       "Ref": "TasksTable88911DC5"
+      },
+      "CLAIMS_TABLE": {
+       "Ref": "ClaimsTableD23EAB22"
+      },
+      "UPDATES_TABLE": {
+       "Ref": "UpdatesTableAB0A8B4D"
+      },
+      "TRANSLATIONS_TABLE": {
+       "Ref": "TranslationsTableD197341B"
+      },
+      "EXPENSES_TABLE": {
+       "Ref": "ExpensesTableD91D50C8"
+      },
+      "MEDIA_BUCKET": {
+       "Ref": "MediaBucketBCBB02BA"
+      },
+      "REGION": "ap-southeast-2",
+      "NOTIFICATIONS_TOPIC_ARN": {
+       "Ref": "NotificationsTopicE4AF40A8"
+      },
+      "SES_FROM_EMAIL": "pvindhya2005@gmail.com",
+      "STATE_MACHINE_ARN": {
+       "Ref": "TaskLifecycle0744A3F7"
+      }
+     }
+    },
+    "FunctionName": "milkar-reviews",
+    "Handler": "index.handler",
+    "Layers": [
+     {
+      "Ref": "SharedLayer27DFABF0"
+     }
+    ],
+    "MemorySize": 256,
+    "Role": {
+     "Fn::GetAtt": [
+      "LambdaRole3A44B857",
+      "Arn"
+     ]
+    },
+    "Runtime": "nodejs20.x",
+    "Timeout": 30
+   },
+   "DependsOn": [
+    "LambdaRoleDefaultPolicy75625A82",
+    "LambdaRole3A44B857"
+   ],
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/ReviewsFn/Resource",
+    "aws:asset:path": "asset.2ee8ad218ad44384b2f2a082e1f1b015fd94061af2502a2fc3745335a747b7c0",
+    "aws:asset:is-bundled": false,
+    "aws:asset:property": "Code"
+   }
+  },
+  "TranslationsFnB8FFEC3C": {
+   "Type": "AWS::Lambda::Function",
+   "Properties": {
+    "Code": {
+     "S3Bucket": "cdk-hnb659fds-assets-423775198772-ap-southeast-2",
+     "S3Key": "fa84d0472b79047de4622b26d3f78a0ab6acf479b02a18c0f063a712e29ed48f.zip"
+    },
+    "Environment": {
+     "Variables": {
+      "USERS_TABLE": {
+       "Ref": "UsersTable9725E9C8"
+      },
+      "EVENTS_TABLE": {
+       "Ref": "EventsTableD24865E5"
+      },
+      "MEMBERS_TABLE": {
+       "Ref": "MembersTableF1AE6D26"
+      },
+      "TASKS_TABLE": {
+       "Ref": "TasksTable88911DC5"
+      },
+      "CLAIMS_TABLE": {
+       "Ref": "ClaimsTableD23EAB22"
+      },
+      "UPDATES_TABLE": {
+       "Ref": "UpdatesTableAB0A8B4D"
+      },
+      "TRANSLATIONS_TABLE": {
+       "Ref": "TranslationsTableD197341B"
+      },
+      "EXPENSES_TABLE": {
+       "Ref": "ExpensesTableD91D50C8"
+      },
+      "MEDIA_BUCKET": {
+       "Ref": "MediaBucketBCBB02BA"
+      },
+      "REGION": "ap-southeast-2",
+      "NOTIFICATIONS_TOPIC_ARN": {
+       "Ref": "NotificationsTopicE4AF40A8"
+      },
+      "SES_FROM_EMAIL": "pvindhya2005@gmail.com",
+      "STATE_MACHINE_ARN": {
+       "Ref": "TaskLifecycle0744A3F7"
+      }
+     }
+    },
+    "FunctionName": "milkar-translations",
+    "Handler": "index.handler",
+    "Layers": [
+     {
+      "Ref": "SharedLayer27DFABF0"
+     }
+    ],
+    "MemorySize": 256,
+    "Role": {
+     "Fn::GetAtt": [
+      "LambdaRole3A44B857",
+      "Arn"
+     ]
+    },
+    "Runtime": "nodejs20.x",
+    "Timeout": 30
+   },
+   "DependsOn": [
+    "LambdaRoleDefaultPolicy75625A82",
+    "LambdaRole3A44B857"
+   ],
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/TranslationsFn/Resource",
+    "aws:asset:path": "asset.fa84d0472b79047de4622b26d3f78a0ab6acf479b02a18c0f063a712e29ed48f",
+    "aws:asset:is-bundled": false,
+    "aws:asset:property": "Code"
+   }
+  },
+  "MediaFnB6B28CB0": {
+   "Type": "AWS::Lambda::Function",
+   "Properties": {
+    "Code": {
+     "S3Bucket": "cdk-hnb659fds-assets-423775198772-ap-southeast-2",
+     "S3Key": "4af95ab635bc07d9beb9a7312db4e5456c3ac575177c975e1ebbba600a8510a6.zip"
+    },
+    "Environment": {
+     "Variables": {
+      "USERS_TABLE": {
+       "Ref": "UsersTable9725E9C8"
+      },
+      "EVENTS_TABLE": {
+       "Ref": "EventsTableD24865E5"
+      },
+      "MEMBERS_TABLE": {
+       "Ref": "MembersTableF1AE6D26"
+      },
+      "TASKS_TABLE": {
+       "Ref": "TasksTable88911DC5"
+      },
+      "CLAIMS_TABLE": {
+       "Ref": "ClaimsTableD23EAB22"
+      },
+      "UPDATES_TABLE": {
+       "Ref": "UpdatesTableAB0A8B4D"
+      },
+      "TRANSLATIONS_TABLE": {
+       "Ref": "TranslationsTableD197341B"
+      },
+      "EXPENSES_TABLE": {
+       "Ref": "ExpensesTableD91D50C8"
+      },
+      "MEDIA_BUCKET": {
+       "Ref": "MediaBucketBCBB02BA"
+      },
+      "REGION": "ap-southeast-2",
+      "NOTIFICATIONS_TOPIC_ARN": {
+       "Ref": "NotificationsTopicE4AF40A8"
+      },
+      "SES_FROM_EMAIL": "pvindhya2005@gmail.com",
+      "STATE_MACHINE_ARN": {
+       "Ref": "TaskLifecycle0744A3F7"
+      }
+     }
+    },
+    "FunctionName": "milkar-media",
+    "Handler": "index.handler",
+    "Layers": [
+     {
+      "Ref": "SharedLayer27DFABF0"
+     }
+    ],
+    "MemorySize": 256,
+    "Role": {
+     "Fn::GetAtt": [
+      "LambdaRole3A44B857",
+      "Arn"
+     ]
+    },
+    "Runtime": "nodejs20.x",
+    "Timeout": 30
+   },
+   "DependsOn": [
+    "LambdaRoleDefaultPolicy75625A82",
+    "LambdaRole3A44B857"
+   ],
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/MediaFn/Resource",
+    "aws:asset:path": "asset.4af95ab635bc07d9beb9a7312db4e5456c3ac575177c975e1ebbba600a8510a6",
+    "aws:asset:is-bundled": false,
+    "aws:asset:property": "Code"
+   }
+  },
+  "VoiceFnF9081ED2": {
+   "Type": "AWS::Lambda::Function",
+   "Properties": {
+    "Code": {
+     "S3Bucket": "cdk-hnb659fds-assets-423775198772-ap-southeast-2",
+     "S3Key": "6d155ec2f9836d444ed6058a99aa2ea366116a3dc50e69f184e2aa60229b8246.zip"
+    },
+    "Environment": {
+     "Variables": {
+      "USERS_TABLE": {
+       "Ref": "UsersTable9725E9C8"
+      },
+      "EVENTS_TABLE": {
+       "Ref": "EventsTableD24865E5"
+      },
+      "MEMBERS_TABLE": {
+       "Ref": "MembersTableF1AE6D26"
+      },
+      "TASKS_TABLE": {
+       "Ref": "TasksTable88911DC5"
+      },
+      "CLAIMS_TABLE": {
+       "Ref": "ClaimsTableD23EAB22"
+      },
+      "UPDATES_TABLE": {
+       "Ref": "UpdatesTableAB0A8B4D"
+      },
+      "TRANSLATIONS_TABLE": {
+       "Ref": "TranslationsTableD197341B"
+      },
+      "EXPENSES_TABLE": {
+       "Ref": "ExpensesTableD91D50C8"
+      },
+      "MEDIA_BUCKET": {
+       "Ref": "MediaBucketBCBB02BA"
+      },
+      "REGION": "ap-southeast-2",
+      "NOTIFICATIONS_TOPIC_ARN": {
+       "Ref": "NotificationsTopicE4AF40A8"
+      },
+      "SES_FROM_EMAIL": "pvindhya2005@gmail.com",
+      "STATE_MACHINE_ARN": {
+       "Ref": "TaskLifecycle0744A3F7"
+      }
+     }
+    },
+    "FunctionName": "milkar-voice",
+    "Handler": "index.handler",
+    "Layers": [
+     {
+      "Ref": "SharedLayer27DFABF0"
+     }
+    ],
+    "MemorySize": 256,
+    "Role": {
+     "Fn::GetAtt": [
+      "LambdaRole3A44B857",
+      "Arn"
+     ]
+    },
+    "Runtime": "nodejs20.x",
+    "Timeout": 60
+   },
+   "DependsOn": [
+    "LambdaRoleDefaultPolicy75625A82",
+    "LambdaRole3A44B857"
+   ],
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/VoiceFn/Resource",
+    "aws:asset:path": "asset.6d155ec2f9836d444ed6058a99aa2ea366116a3dc50e69f184e2aa60229b8246",
+    "aws:asset:is-bundled": false,
+    "aws:asset:property": "Code"
+   }
+  },
+  "NotificationsFnB68E9A72": {
+   "Type": "AWS::Lambda::Function",
+   "Properties": {
+    "Code": {
+     "S3Bucket": "cdk-hnb659fds-assets-423775198772-ap-southeast-2",
+     "S3Key": "0236bf09e5dbcac9ff29d02d2c835e60c61ebd11142d9d36bd5f7e105baf9e3d.zip"
+    },
+    "Environment": {
+     "Variables": {
+      "USERS_TABLE": {
+       "Ref": "UsersTable9725E9C8"
+      },
+      "EVENTS_TABLE": {
+       "Ref": "EventsTableD24865E5"
+      },
+      "MEMBERS_TABLE": {
+       "Ref": "MembersTableF1AE6D26"
+      },
+      "TASKS_TABLE": {
+       "Ref": "TasksTable88911DC5"
+      },
+      "CLAIMS_TABLE": {
+       "Ref": "ClaimsTableD23EAB22"
+      },
+      "UPDATES_TABLE": {
+       "Ref": "UpdatesTableAB0A8B4D"
+      },
+      "TRANSLATIONS_TABLE": {
+       "Ref": "TranslationsTableD197341B"
+      },
+      "EXPENSES_TABLE": {
+       "Ref": "ExpensesTableD91D50C8"
+      },
+      "MEDIA_BUCKET": {
+       "Ref": "MediaBucketBCBB02BA"
+      },
+      "REGION": "ap-southeast-2",
+      "NOTIFICATIONS_TOPIC_ARN": {
+       "Ref": "NotificationsTopicE4AF40A8"
+      },
+      "SES_FROM_EMAIL": "pvindhya2005@gmail.com",
+      "STATE_MACHINE_ARN": {
+       "Ref": "TaskLifecycle0744A3F7"
+      }
+     }
+    },
+    "FunctionName": "milkar-notifications",
+    "Handler": "index.handler",
+    "Layers": [
+     {
+      "Ref": "SharedLayer27DFABF0"
+     }
+    ],
+    "MemorySize": 256,
+    "Role": {
+     "Fn::GetAtt": [
+      "LambdaRole3A44B857",
+      "Arn"
+     ]
+    },
+    "Runtime": "nodejs20.x",
+    "Timeout": 30
+   },
+   "DependsOn": [
+    "LambdaRoleDefaultPolicy75625A82",
+    "LambdaRole3A44B857"
+   ],
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/NotificationsFn/Resource",
+    "aws:asset:path": "asset.0236bf09e5dbcac9ff29d02d2c835e60c61ebd11142d9d36bd5f7e105baf9e3d",
+    "aws:asset:is-bundled": false,
+    "aws:asset:property": "Code"
+   }
+  },
+  "ExpensesFn0CD3C177": {
+   "Type": "AWS::Lambda::Function",
+   "Properties": {
+    "Code": {
+     "S3Bucket": "cdk-hnb659fds-assets-423775198772-ap-southeast-2",
+     "S3Key": "87ac1121d953e47a764f4d6a8e3fa526ca7768f8463b29e4c7db869cf1e3f07a.zip"
+    },
+    "Environment": {
+     "Variables": {
+      "USERS_TABLE": {
+       "Ref": "UsersTable9725E9C8"
+      },
+      "EVENTS_TABLE": {
+       "Ref": "EventsTableD24865E5"
+      },
+      "MEMBERS_TABLE": {
+       "Ref": "MembersTableF1AE6D26"
+      },
+      "TASKS_TABLE": {
+       "Ref": "TasksTable88911DC5"
+      },
+      "CLAIMS_TABLE": {
+       "Ref": "ClaimsTableD23EAB22"
+      },
+      "UPDATES_TABLE": {
+       "Ref": "UpdatesTableAB0A8B4D"
+      },
+      "TRANSLATIONS_TABLE": {
+       "Ref": "TranslationsTableD197341B"
+      },
+      "EXPENSES_TABLE": {
+       "Ref": "ExpensesTableD91D50C8"
+      },
+      "MEDIA_BUCKET": {
+       "Ref": "MediaBucketBCBB02BA"
+      },
+      "REGION": "ap-southeast-2",
+      "NOTIFICATIONS_TOPIC_ARN": {
+       "Ref": "NotificationsTopicE4AF40A8"
+      },
+      "SES_FROM_EMAIL": "pvindhya2005@gmail.com",
+      "STATE_MACHINE_ARN": {
+       "Ref": "TaskLifecycle0744A3F7"
+      }
+     }
+    },
+    "FunctionName": "milkar-expenses",
+    "Handler": "index.handler",
+    "Layers": [
+     {
+      "Ref": "SharedLayer27DFABF0"
+     }
+    ],
+    "MemorySize": 256,
+    "Role": {
+     "Fn::GetAtt": [
+      "LambdaRole3A44B857",
+      "Arn"
+     ]
+    },
+    "Runtime": "nodejs20.x",
+    "Timeout": 30
+   },
+   "DependsOn": [
+    "LambdaRoleDefaultPolicy75625A82",
+    "LambdaRole3A44B857"
+   ],
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/ExpensesFn/Resource",
+    "aws:asset:path": "asset.87ac1121d953e47a764f4d6a8e3fa526ca7768f8463b29e4c7db869cf1e3f07a",
+    "aws:asset:is-bundled": false,
+    "aws:asset:property": "Code"
+   }
+  },
+  "AIFn6AFEC346": {
+   "Type": "AWS::Lambda::Function",
+   "Properties": {
+    "Code": {
+     "S3Bucket": "cdk-hnb659fds-assets-423775198772-ap-southeast-2",
+     "S3Key": "a570e74494bed0f491c5c46cd08c61a354b8ed998850332aff612c7e8cf7861e.zip"
+    },
+    "Environment": {
+     "Variables": {
+      "USERS_TABLE": {
+       "Ref": "UsersTable9725E9C8"
+      },
+      "EVENTS_TABLE": {
+       "Ref": "EventsTableD24865E5"
+      },
+      "MEMBERS_TABLE": {
+       "Ref": "MembersTableF1AE6D26"
+      },
+      "TASKS_TABLE": {
+       "Ref": "TasksTable88911DC5"
+      },
+      "CLAIMS_TABLE": {
+       "Ref": "ClaimsTableD23EAB22"
+      },
+      "UPDATES_TABLE": {
+       "Ref": "UpdatesTableAB0A8B4D"
+      },
+      "TRANSLATIONS_TABLE": {
+       "Ref": "TranslationsTableD197341B"
+      },
+      "EXPENSES_TABLE": {
+       "Ref": "ExpensesTableD91D50C8"
+      },
+      "MEDIA_BUCKET": {
+       "Ref": "MediaBucketBCBB02BA"
+      },
+      "REGION": "ap-southeast-2",
+      "NOTIFICATIONS_TOPIC_ARN": {
+       "Ref": "NotificationsTopicE4AF40A8"
+      },
+      "SES_FROM_EMAIL": "pvindhya2005@gmail.com",
+      "STATE_MACHINE_ARN": {
+       "Ref": "TaskLifecycle0744A3F7"
+      }
+     }
+    },
+    "FunctionName": "milkar-ai",
+    "Handler": "index.handler",
+    "Layers": [
+     {
+      "Ref": "SharedLayer27DFABF0"
+     }
+    ],
+    "MemorySize": 256,
+    "Role": {
+     "Fn::GetAtt": [
+      "LambdaRole3A44B857",
+      "Arn"
+     ]
+    },
+    "Runtime": "nodejs20.x",
+    "Timeout": 60
+   },
+   "DependsOn": [
+    "LambdaRoleDefaultPolicy75625A82",
+    "LambdaRole3A44B857"
+   ],
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/AIFn/Resource",
+    "aws:asset:path": "asset.a570e74494bed0f491c5c46cd08c61a354b8ed998850332aff612c7e8cf7861e",
+    "aws:asset:is-bundled": false,
+    "aws:asset:property": "Code"
+   }
+  },
+  "HttpApiF5A9A8A7": {
+   "Type": "AWS::ApiGatewayV2::Api",
+   "Properties": {
+    "CorsConfiguration": {
+     "AllowHeaders": [
+      "*"
+     ],
+     "AllowMethods": [
+      "*"
+     ],
+     "AllowOrigins": [
+      "*"
+     ]
+    },
+    "Name": "milkar-api",
+    "ProtocolType": "HTTP"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/Resource"
+   }
+  },
+  "HttpApiDefaultStage3EEB07D6": {
+   "Type": "AWS::ApiGatewayV2::Stage",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AutoDeploy": true,
+    "StageName": "$default"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/DefaultStage/Resource"
+   }
+  },
+  "HttpApiGETprofileProfileFnGETprofile10CC35CB": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "ProfileFn28F379CF",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--profile/ProfileFnGET_profile/Resource"
+   }
+  },
+  "HttpApiGETprofileProfileFnGETprofilePermission2EFB219A": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "ProfileFn28F379CF",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/profile"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--profile/ProfileFnGET_profile-Permission"
+   }
+  },
+  "HttpApiGETprofileEFE5CE8B": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "GET /profile",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiGETprofileProfileFnGETprofile10CC35CB"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--profile/Resource"
+   }
+  },
+  "HttpApiCognitoAuthE21C9FBF": {
+   "Type": "AWS::ApiGatewayV2::Authorizer",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizerType": "JWT",
+    "IdentitySource": [
+     "$request.header.Authorization"
+    ],
+    "JwtConfiguration": {
+     "Audience": [
+      {
+       "Ref": "UserPoolClient2F5918F7"
+      }
+     ],
+     "Issuer": {
+      "Fn::Join": [
+       "",
+       [
+        "https://cognito-idp.ap-southeast-2.amazonaws.com/",
+        {
+         "Ref": "UserPool6BA7E5F2"
+        }
+       ]
+      ]
+     }
+    },
+    "Name": "CognitoAuth"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/CognitoAuth/Resource"
+   }
+  },
+  "HttpApiPUTprofileProfileFnPUTprofile37F0E5D1": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "ProfileFn28F379CF",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/PUT--profile/ProfileFnPUT_profile/Resource"
+   }
+  },
+  "HttpApiPUTprofileProfileFnPUTprofilePermission923ED38D": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "ProfileFn28F379CF",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/profile"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/PUT--profile/ProfileFnPUT_profile-Permission"
+   }
+  },
+  "HttpApiPUTprofile99AB0187": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "PUT /profile",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPUTprofileProfileFnPUTprofile37F0E5D1"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/PUT--profile/Resource"
+   }
+  },
+  "HttpApiDELETEprofileProfileFnDELETEprofileA7F32DB5": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "ProfileFn28F379CF",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/DELETE--profile/ProfileFnDELETE_profile/Resource"
+   }
+  },
+  "HttpApiDELETEprofileProfileFnDELETEprofilePermission446FB9C5": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "ProfileFn28F379CF",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/profile"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/DELETE--profile/ProfileFnDELETE_profile-Permission"
+   }
+  },
+  "HttpApiDELETEprofileB01365E0": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "DELETE /profile",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiDELETEprofileProfileFnDELETEprofileA7F32DB5"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/DELETE--profile/Resource"
+   }
+  },
+  "HttpApiGETeventseventIdsummaryProfileFnGETeventseventIdsummary5351993F": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "ProfileFn28F379CF",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--events--{eventId}--summary/ProfileFnGET_events_{eventId}_summary/Resource"
+   }
+  },
+  "HttpApiGETeventseventIdsummaryProfileFnGETeventseventIdsummaryPermission98564602": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "ProfileFn28F379CF",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/events/{eventId}/summary"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--events--{eventId}--summary/ProfileFnGET_events_{eventId}_summary-Permission"
+   }
+  },
+  "HttpApiGETeventseventIdsummaryA479E1F8": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "GET /events/{eventId}/summary",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiGETeventseventIdsummaryProfileFnGETeventseventIdsummary5351993F"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--events--{eventId}--summary/Resource"
+   }
+  },
+  "HttpApiPOSTeventsEventsFnPOSTevents9F4B4DD9": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "EventsFn6D442CC4",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--events/EventsFnPOST_events/Resource"
+   }
+  },
+  "HttpApiPOSTeventsEventsFnPOSTeventsPermissionC441A170": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "EventsFn6D442CC4",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/events"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--events/EventsFnPOST_events-Permission"
+   }
+  },
+  "HttpApiPOSTevents936A6091": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "POST /events",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPOSTeventsEventsFnPOSTevents9F4B4DD9"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--events/Resource"
+   }
+  },
+  "HttpApiGETeventsEventsFnGETeventsC31E1974": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "EventsFn6D442CC4",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--events/EventsFnGET_events/Resource"
+   }
+  },
+  "HttpApiGETeventsEventsFnGETeventsPermission5F9BC15C": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "EventsFn6D442CC4",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/events"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--events/EventsFnGET_events-Permission"
+   }
+  },
+  "HttpApiGETevents913248BC": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "GET /events",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiGETeventsEventsFnGETeventsC31E1974"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--events/Resource"
+   }
+  },
+  "HttpApiGETeventseventIdEventsFnGETeventseventId35660344": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "EventsFn6D442CC4",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--events--{eventId}/EventsFnGET_events_{eventId}/Resource"
+   }
+  },
+  "HttpApiGETeventseventIdEventsFnGETeventseventIdPermission482B286F": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "EventsFn6D442CC4",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/events/{eventId}"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--events--{eventId}/EventsFnGET_events_{eventId}-Permission"
+   }
+  },
+  "HttpApiGETeventseventId520A3D76": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "GET /events/{eventId}",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiGETeventseventIdEventsFnGETeventseventId35660344"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--events--{eventId}/Resource"
+   }
+  },
+  "HttpApiPUTeventseventIdEventsFnPUTeventseventId668D55D7": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "EventsFn6D442CC4",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/PUT--events--{eventId}/EventsFnPUT_events_{eventId}/Resource"
+   }
+  },
+  "HttpApiPUTeventseventIdEventsFnPUTeventseventIdPermission0A61A88A": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "EventsFn6D442CC4",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/events/{eventId}"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/PUT--events--{eventId}/EventsFnPUT_events_{eventId}-Permission"
+   }
+  },
+  "HttpApiPUTeventseventId648865C8": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "PUT /events/{eventId}",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPUTeventseventIdEventsFnPUTeventseventId668D55D7"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/PUT--events--{eventId}/Resource"
+   }
+  },
+  "HttpApiDELETEeventseventIdEventsFnDELETEeventseventIdD3CF19C1": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "EventsFn6D442CC4",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/DELETE--events--{eventId}/EventsFnDELETE_events_{eventId}/Resource"
+   }
+  },
+  "HttpApiDELETEeventseventIdEventsFnDELETEeventseventIdPermission6550923E": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "EventsFn6D442CC4",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/events/{eventId}"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/DELETE--events--{eventId}/EventsFnDELETE_events_{eventId}-Permission"
+   }
+  },
+  "HttpApiDELETEeventseventIdF746273C": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "DELETE /events/{eventId}",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiDELETEeventseventIdEventsFnDELETEeventseventIdD3CF19C1"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/DELETE--events--{eventId}/Resource"
+   }
+  },
+  "HttpApiPOSTeventseventIdendEventsFnPOSTeventseventIdendBC2AE367": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "EventsFn6D442CC4",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--events--{eventId}--end/EventsFnPOST_events_{eventId}_end/Resource"
+   }
+  },
+  "HttpApiPOSTeventseventIdendEventsFnPOSTeventseventIdendPermissionD2E19E61": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "EventsFn6D442CC4",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/events/{eventId}/end"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--events--{eventId}--end/EventsFnPOST_events_{eventId}_end-Permission"
+   }
+  },
+  "HttpApiPOSTeventseventIdendC4731914": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "POST /events/{eventId}/end",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPOSTeventseventIdendEventsFnPOSTeventseventIdendBC2AE367"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--events--{eventId}--end/Resource"
+   }
+  },
+  "HttpApiPOSTeventseventIdjoinEventsFnPOSTeventseventIdjoin16B2CA6C": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "EventsFn6D442CC4",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--events--{eventId}--join/EventsFnPOST_events_{eventId}_join/Resource"
+   }
+  },
+  "HttpApiPOSTeventseventIdjoinEventsFnPOSTeventseventIdjoinPermission2C1003B6": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "EventsFn6D442CC4",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/events/{eventId}/join"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--events--{eventId}--join/EventsFnPOST_events_{eventId}_join-Permission"
+   }
+  },
+  "HttpApiPOSTeventseventIdjoinEB8F57AF": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "POST /events/{eventId}/join",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPOSTeventseventIdjoinEventsFnPOSTeventseventIdjoin16B2CA6C"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--events--{eventId}--join/Resource"
+   }
+  },
+  "HttpApiGETeventsjoininviteCodeEventsFnGETeventsjoininviteCodeF973E91D": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "EventsFn6D442CC4",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--events--join--{inviteCode}/EventsFnGET_events_join_{inviteCode}/Resource"
+   }
+  },
+  "HttpApiGETeventsjoininviteCodeEventsFnGETeventsjoininviteCodePermissionFCA10A96": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "EventsFn6D442CC4",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/events/join/{inviteCode}"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--events--join--{inviteCode}/EventsFnGET_events_join_{inviteCode}-Permission"
+   }
+  },
+  "HttpApiGETeventsjoininviteCode1BBCDB4D": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "GET /events/join/{inviteCode}",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiGETeventsjoininviteCodeEventsFnGETeventsjoininviteCodeF973E91D"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--events--join--{inviteCode}/Resource"
+   }
+  },
+  "HttpApiGETeventseventIdmembersEventsFnGETeventseventIdmembers5353C176": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "EventsFn6D442CC4",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--events--{eventId}--members/EventsFnGET_events_{eventId}_members/Resource"
+   }
+  },
+  "HttpApiGETeventseventIdmembersEventsFnGETeventseventIdmembersPermission6E1B25B9": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "EventsFn6D442CC4",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/events/{eventId}/members"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--events--{eventId}--members/EventsFnGET_events_{eventId}_members-Permission"
+   }
+  },
+  "HttpApiGETeventseventIdmembers5CA35D5B": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "GET /events/{eventId}/members",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiGETeventseventIdmembersEventsFnGETeventseventIdmembers5353C176"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--events--{eventId}--members/Resource"
+   }
+  },
+  "HttpApiPOSTeventseventIdmembersuserIdapproveEventsFnPOSTeventseventIdmembersuserIdapproveD7EEDA65": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "EventsFn6D442CC4",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--events--{eventId}--members--{userId}--approve/EventsFnPOST_events_{eventId}_members_{userId}_approve/Resource"
+   }
+  },
+  "HttpApiPOSTeventseventIdmembersuserIdapproveEventsFnPOSTeventseventIdmembersuserIdapprovePermissionA1CD429E": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "EventsFn6D442CC4",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/events/{eventId}/members/{userId}/approve"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--events--{eventId}--members--{userId}--approve/EventsFnPOST_events_{eventId}_members_{userId}_approve-Permission"
+   }
+  },
+  "HttpApiPOSTeventseventIdmembersuserIdapprove3202C2F9": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "POST /events/{eventId}/members/{userId}/approve",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPOSTeventseventIdmembersuserIdapproveEventsFnPOSTeventseventIdmembersuserIdapproveD7EEDA65"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--events--{eventId}--members--{userId}--approve/Resource"
+   }
+  },
+  "HttpApiDELETEeventseventIdmembersuserIdEventsFnDELETEeventseventIdmembersuserIdCCBD326C": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "EventsFn6D442CC4",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/DELETE--events--{eventId}--members--{userId}/EventsFnDELETE_events_{eventId}_members_{userId}/Resource"
+   }
+  },
+  "HttpApiDELETEeventseventIdmembersuserIdEventsFnDELETEeventseventIdmembersuserIdPermissionEF0E8032": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "EventsFn6D442CC4",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/events/{eventId}/members/{userId}"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/DELETE--events--{eventId}--members--{userId}/EventsFnDELETE_events_{eventId}_members_{userId}-Permission"
+   }
+  },
+  "HttpApiDELETEeventseventIdmembersuserIdE2BE23F7": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "DELETE /events/{eventId}/members/{userId}",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiDELETEeventseventIdmembersuserIdEventsFnDELETEeventseventIdmembersuserIdCCBD326C"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/DELETE--events--{eventId}--members--{userId}/Resource"
+   }
+  },
+  "HttpApiPOSTeventseventIdmembersuserIdpromoteEventsFnPOSTeventseventIdmembersuserIdpromote126BCC50": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "EventsFn6D442CC4",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--events--{eventId}--members--{userId}--promote/EventsFnPOST_events_{eventId}_members_{userId}_promote/Resource"
+   }
+  },
+  "HttpApiPOSTeventseventIdmembersuserIdpromoteEventsFnPOSTeventseventIdmembersuserIdpromotePermission872527EB": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "EventsFn6D442CC4",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/events/{eventId}/members/{userId}/promote"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--events--{eventId}--members--{userId}--promote/EventsFnPOST_events_{eventId}_members_{userId}_promote-Permission"
+   }
+  },
+  "HttpApiPOSTeventseventIdmembersuserIdpromote16AC8ECD": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "POST /events/{eventId}/members/{userId}/promote",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPOSTeventseventIdmembersuserIdpromoteEventsFnPOSTeventseventIdmembersuserIdpromote126BCC50"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--events--{eventId}--members--{userId}--promote/Resource"
+   }
+  },
+  "HttpApiPOSTeventseventIdmembersuserIddemoteEventsFnPOSTeventseventIdmembersuserIddemoteE60C3CCC": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "EventsFn6D442CC4",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--events--{eventId}--members--{userId}--demote/EventsFnPOST_events_{eventId}_members_{userId}_demote/Resource"
+   }
+  },
+  "HttpApiPOSTeventseventIdmembersuserIddemoteEventsFnPOSTeventseventIdmembersuserIddemotePermissionBA6C0C86": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "EventsFn6D442CC4",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/events/{eventId}/members/{userId}/demote"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--events--{eventId}--members--{userId}--demote/EventsFnPOST_events_{eventId}_members_{userId}_demote-Permission"
+   }
+  },
+  "HttpApiPOSTeventseventIdmembersuserIddemote6D542B05": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "POST /events/{eventId}/members/{userId}/demote",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPOSTeventseventIdmembersuserIddemoteEventsFnPOSTeventseventIdmembersuserIddemoteE60C3CCC"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--events--{eventId}--members--{userId}--demote/Resource"
+   }
+  },
+  "HttpApiPOSTeventseventIdtasksTasksFnPOSTeventseventIdtasks9EE1B364": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "TasksFnF798CBC2",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--events--{eventId}--tasks/TasksFnPOST_events_{eventId}_tasks/Resource"
+   }
+  },
+  "HttpApiPOSTeventseventIdtasksTasksFnPOSTeventseventIdtasksPermission6032ACFE": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "TasksFnF798CBC2",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/events/{eventId}/tasks"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--events--{eventId}--tasks/TasksFnPOST_events_{eventId}_tasks-Permission"
+   }
+  },
+  "HttpApiPOSTeventseventIdtasks56412039": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "POST /events/{eventId}/tasks",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPOSTeventseventIdtasksTasksFnPOSTeventseventIdtasks9EE1B364"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--events--{eventId}--tasks/Resource"
+   }
+  },
+  "HttpApiGETeventseventIdtasksTasksFnGETeventseventIdtasksF09F80E8": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "TasksFnF798CBC2",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--events--{eventId}--tasks/TasksFnGET_events_{eventId}_tasks/Resource"
+   }
+  },
+  "HttpApiGETeventseventIdtasksTasksFnGETeventseventIdtasksPermissionA13E1EFC": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "TasksFnF798CBC2",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/events/{eventId}/tasks"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--events--{eventId}--tasks/TasksFnGET_events_{eventId}_tasks-Permission"
+   }
+  },
+  "HttpApiGETeventseventIdtasks26BD7136": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "GET /events/{eventId}/tasks",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiGETeventseventIdtasksTasksFnGETeventseventIdtasksF09F80E8"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--events--{eventId}--tasks/Resource"
+   }
+  },
+  "HttpApiGETtaskstaskIdTasksFnGETtaskstaskId01A766AF": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "TasksFnF798CBC2",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--tasks--{taskId}/TasksFnGET_tasks_{taskId}/Resource"
+   }
+  },
+  "HttpApiGETtaskstaskIdTasksFnGETtaskstaskIdPermission81E5D441": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "TasksFnF798CBC2",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/tasks/{taskId}"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--tasks--{taskId}/TasksFnGET_tasks_{taskId}-Permission"
+   }
+  },
+  "HttpApiGETtaskstaskId4A5981B9": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "GET /tasks/{taskId}",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiGETtaskstaskIdTasksFnGETtaskstaskId01A766AF"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--tasks--{taskId}/Resource"
+   }
+  },
+  "HttpApiPUTtaskstaskIdTasksFnPUTtaskstaskIdFE85C73B": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "TasksFnF798CBC2",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/PUT--tasks--{taskId}/TasksFnPUT_tasks_{taskId}/Resource"
+   }
+  },
+  "HttpApiPUTtaskstaskIdTasksFnPUTtaskstaskIdPermission0DB60E0C": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "TasksFnF798CBC2",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/tasks/{taskId}"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/PUT--tasks--{taskId}/TasksFnPUT_tasks_{taskId}-Permission"
+   }
+  },
+  "HttpApiPUTtaskstaskId9FBA619B": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "PUT /tasks/{taskId}",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPUTtaskstaskIdTasksFnPUTtaskstaskIdFE85C73B"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/PUT--tasks--{taskId}/Resource"
+   }
+  },
+  "HttpApiDELETEtaskstaskIdTasksFnDELETEtaskstaskIdD5988FB4": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "TasksFnF798CBC2",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/DELETE--tasks--{taskId}/TasksFnDELETE_tasks_{taskId}/Resource"
+   }
+  },
+  "HttpApiDELETEtaskstaskIdTasksFnDELETEtaskstaskIdPermissionE40B0989": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "TasksFnF798CBC2",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/tasks/{taskId}"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/DELETE--tasks--{taskId}/TasksFnDELETE_tasks_{taskId}-Permission"
+   }
+  },
+  "HttpApiDELETEtaskstaskIdC4E0AC5B": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "DELETE /tasks/{taskId}",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiDELETEtaskstaskIdTasksFnDELETEtaskstaskIdD5988FB4"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/DELETE--tasks--{taskId}/Resource"
+   }
+  },
+  "HttpApiPOSTtaskstaskIdclaimTasksFnPOSTtaskstaskIdclaim7C425208": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "TasksFnF798CBC2",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--tasks--{taskId}--claim/TasksFnPOST_tasks_{taskId}_claim/Resource"
+   }
+  },
+  "HttpApiPOSTtaskstaskIdclaimTasksFnPOSTtaskstaskIdclaimPermission5A4DA934": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "TasksFnF798CBC2",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/tasks/{taskId}/claim"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--tasks--{taskId}--claim/TasksFnPOST_tasks_{taskId}_claim-Permission"
+   }
+  },
+  "HttpApiPOSTtaskstaskIdclaimD9162B28": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "POST /tasks/{taskId}/claim",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPOSTtaskstaskIdclaimTasksFnPOSTtaskstaskIdclaim7C425208"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--tasks--{taskId}--claim/Resource"
+   }
+  },
+  "HttpApiPOSTtaskstaskIdreleaseTasksFnPOSTtaskstaskIdreleaseD5EC164D": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "TasksFnF798CBC2",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--tasks--{taskId}--release/TasksFnPOST_tasks_{taskId}_release/Resource"
+   }
+  },
+  "HttpApiPOSTtaskstaskIdreleaseTasksFnPOSTtaskstaskIdreleasePermission735D5E45": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "TasksFnF798CBC2",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/tasks/{taskId}/release"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--tasks--{taskId}--release/TasksFnPOST_tasks_{taskId}_release-Permission"
+   }
+  },
+  "HttpApiPOSTtaskstaskIdreleaseE8429ACA": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "POST /tasks/{taskId}/release",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPOSTtaskstaskIdreleaseTasksFnPOSTtaskstaskIdreleaseD5EC164D"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--tasks--{taskId}--release/Resource"
+   }
+  },
+  "HttpApiPOSTtaskstaskIdrequesthelpTasksFnPOSTtaskstaskIdrequesthelp5272D77D": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "TasksFnF798CBC2",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--tasks--{taskId}--request-help/TasksFnPOST_tasks_{taskId}_request-help/Resource"
+   }
+  },
+  "HttpApiPOSTtaskstaskIdrequesthelpTasksFnPOSTtaskstaskIdrequesthelpPermission266A3832": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "TasksFnF798CBC2",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/tasks/{taskId}/request-help"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--tasks--{taskId}--request-help/TasksFnPOST_tasks_{taskId}_request-help-Permission"
+   }
+  },
+  "HttpApiPOSTtaskstaskIdrequesthelp00491C03": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "POST /tasks/{taskId}/request-help",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPOSTtaskstaskIdrequesthelpTasksFnPOSTtaskstaskIdrequesthelp5272D77D"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--tasks--{taskId}--request-help/Resource"
+   }
+  },
+  "HttpApiPOSTtaskstaskIddoneTasksFnPOSTtaskstaskIddone19A6413A": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "TasksFnF798CBC2",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--tasks--{taskId}--done/TasksFnPOST_tasks_{taskId}_done/Resource"
+   }
+  },
+  "HttpApiPOSTtaskstaskIddoneTasksFnPOSTtaskstaskIddonePermission8B3BC611": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "TasksFnF798CBC2",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/tasks/{taskId}/done"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--tasks--{taskId}--done/TasksFnPOST_tasks_{taskId}_done-Permission"
+   }
+  },
+  "HttpApiPOSTtaskstaskIddone977E1D61": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "POST /tasks/{taskId}/done",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPOSTtaskstaskIddoneTasksFnPOSTtaskstaskIddone19A6413A"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--tasks--{taskId}--done/Resource"
+   }
+  },
+  "HttpApiPOSTtaskstaskIdcommentsTasksFnPOSTtaskstaskIdcomments1B8E7E83": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "TasksFnF798CBC2",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--tasks--{taskId}--comments/TasksFnPOST_tasks_{taskId}_comments/Resource"
+   }
+  },
+  "HttpApiPOSTtaskstaskIdcommentsTasksFnPOSTtaskstaskIdcommentsPermissionD61BC66C": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "TasksFnF798CBC2",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/tasks/{taskId}/comments"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--tasks--{taskId}--comments/TasksFnPOST_tasks_{taskId}_comments-Permission"
+   }
+  },
+  "HttpApiPOSTtaskstaskIdcomments09FE38F7": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "POST /tasks/{taskId}/comments",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPOSTtaskstaskIdcommentsTasksFnPOSTtaskstaskIdcomments1B8E7E83"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--tasks--{taskId}--comments/Resource"
+   }
+  },
+  "HttpApiGETtaskstaskIdcommentsTasksFnGETtaskstaskIdcomments9A6FA52D": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "TasksFnF798CBC2",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--tasks--{taskId}--comments/TasksFnGET_tasks_{taskId}_comments/Resource"
+   }
+  },
+  "HttpApiGETtaskstaskIdcommentsTasksFnGETtaskstaskIdcommentsPermission0A1F19E6": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "TasksFnF798CBC2",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/tasks/{taskId}/comments"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--tasks--{taskId}--comments/TasksFnGET_tasks_{taskId}_comments-Permission"
+   }
+  },
+  "HttpApiGETtaskstaskIdcomments0B47BE64": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "GET /tasks/{taskId}/comments",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiGETtaskstaskIdcommentsTasksFnGETtaskstaskIdcomments9A6FA52D"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--tasks--{taskId}--comments/Resource"
+   }
+  },
+  "HttpApiPOSTtaskstaskIdreviewReviewsFnPOSTtaskstaskIdreviewA465D997": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "ReviewsFnD7CB0FDB",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--tasks--{taskId}--review/ReviewsFnPOST_tasks_{taskId}_review/Resource"
+   }
+  },
+  "HttpApiPOSTtaskstaskIdreviewReviewsFnPOSTtaskstaskIdreviewPermissionD35F16D5": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "ReviewsFnD7CB0FDB",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/tasks/{taskId}/review"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--tasks--{taskId}--review/ReviewsFnPOST_tasks_{taskId}_review-Permission"
+   }
+  },
+  "HttpApiPOSTtaskstaskIdreview4DD5FDE0": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "POST /tasks/{taskId}/review",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPOSTtaskstaskIdreviewReviewsFnPOSTtaskstaskIdreviewA465D997"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--tasks--{taskId}--review/Resource"
+   }
+  },
+  "HttpApiPOSTtranslateTranslationsFnPOSTtranslate1121812B": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "TranslationsFnB8FFEC3C",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--translate/TranslationsFnPOST_translate/Resource"
+   }
+  },
+  "HttpApiPOSTtranslateTranslationsFnPOSTtranslatePermission7B495848": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "TranslationsFnB8FFEC3C",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/translate"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--translate/TranslationsFnPOST_translate-Permission"
+   }
+  },
+  "HttpApiPOSTtranslate0C8F7232": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "POST /translate",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPOSTtranslateTranslationsFnPOSTtranslate1121812B"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--translate/Resource"
+   }
+  },
+  "HttpApiPOSTmediapresignMediaFnPOSTmediapresignE571CA10": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "MediaFnB6B28CB0",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--media--presign/MediaFnPOST_media_presign/Resource"
+   }
+  },
+  "HttpApiPOSTmediapresignMediaFnPOSTmediapresignPermission25482DF1": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "MediaFnB6B28CB0",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/media/presign"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--media--presign/MediaFnPOST_media_presign-Permission"
+   }
+  },
+  "HttpApiPOSTmediapresign59F37643": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "POST /media/presign",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPOSTmediapresignMediaFnPOSTmediapresignE571CA10"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--media--presign/Resource"
+   }
+  },
+  "HttpApiPOSTmediaprocessMediaFnPOSTmediaprocessFA580FA1": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "MediaFnB6B28CB0",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--media--process/MediaFnPOST_media_process/Resource"
+   }
+  },
+  "HttpApiPOSTmediaprocessMediaFnPOSTmediaprocessPermission4731D5B2": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "MediaFnB6B28CB0",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/media/process"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--media--process/MediaFnPOST_media_process-Permission"
+   }
+  },
+  "HttpApiPOSTmediaprocessF80895C7": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "POST /media/process",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPOSTmediaprocessMediaFnPOSTmediaprocessFA580FA1"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--media--process/Resource"
+   }
+  },
+  "HttpApiPOSTvoicetranscribeVoiceFnPOSTvoicetranscribe713B37D0": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "VoiceFnF9081ED2",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--voice--transcribe/VoiceFnPOST_voice_transcribe/Resource"
+   }
+  },
+  "HttpApiPOSTvoicetranscribeVoiceFnPOSTvoicetranscribePermission3ED610E9": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "VoiceFnF9081ED2",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/voice/transcribe"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--voice--transcribe/VoiceFnPOST_voice_transcribe-Permission"
+   }
+  },
+  "HttpApiPOSTvoicetranscribe319A65B2": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "POST /voice/transcribe",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPOSTvoicetranscribeVoiceFnPOSTvoicetranscribe713B37D0"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--voice--transcribe/Resource"
+   }
+  },
+  "HttpApiGETvoicetranscribejobNameVoiceFnGETvoicetranscribejobNameF99E3F06": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "VoiceFnF9081ED2",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--voice--transcribe--{jobName}/VoiceFnGET_voice_transcribe_{jobName}/Resource"
+   }
+  },
+  "HttpApiGETvoicetranscribejobNameVoiceFnGETvoicetranscribejobNamePermission52076EE1": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "VoiceFnF9081ED2",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/voice/transcribe/{jobName}"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--voice--transcribe--{jobName}/VoiceFnGET_voice_transcribe_{jobName}-Permission"
+   }
+  },
+  "HttpApiGETvoicetranscribejobNameC8D7E24A": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "GET /voice/transcribe/{jobName}",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiGETvoicetranscribejobNameVoiceFnGETvoicetranscribejobNameF99E3F06"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--voice--transcribe--{jobName}/Resource"
+   }
+  },
+  "HttpApiPOSTvoicesynthesizeVoiceFnPOSTvoicesynthesize2E744197": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "VoiceFnF9081ED2",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--voice--synthesize/VoiceFnPOST_voice_synthesize/Resource"
+   }
+  },
+  "HttpApiPOSTvoicesynthesizeVoiceFnPOSTvoicesynthesizePermission6363106B": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "VoiceFnF9081ED2",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/voice/synthesize"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--voice--synthesize/VoiceFnPOST_voice_synthesize-Permission"
+   }
+  },
+  "HttpApiPOSTvoicesynthesizeEB075E7D": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "POST /voice/synthesize",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPOSTvoicesynthesizeVoiceFnPOSTvoicesynthesize2E744197"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--voice--synthesize/Resource"
+   }
+  },
+  "HttpApiGETnotificationsNotificationsFnGETnotificationsFA4EA48F": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "NotificationsFnB68E9A72",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--notifications/NotificationsFnGET_notifications/Resource"
+   }
+  },
+  "HttpApiGETnotificationsNotificationsFnGETnotificationsPermission9BB6017B": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "NotificationsFnB68E9A72",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/notifications"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--notifications/NotificationsFnGET_notifications-Permission"
+   }
+  },
+  "HttpApiGETnotifications5148E503": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "GET /notifications",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiGETnotificationsNotificationsFnGETnotificationsFA4EA48F"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--notifications/Resource"
+   }
+  },
+  "HttpApiPOSTnotificationsupdateIdreadNotificationsFnPOSTnotificationsupdateIdread6375A9A4": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "NotificationsFnB68E9A72",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--notifications--{updateId}--read/NotificationsFnPOST_notifications_{updateId}_read/Resource"
+   }
+  },
+  "HttpApiPOSTnotificationsupdateIdreadNotificationsFnPOSTnotificationsupdateIdreadPermissionCBB79689": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "NotificationsFnB68E9A72",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/notifications/{updateId}/read"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--notifications--{updateId}--read/NotificationsFnPOST_notifications_{updateId}_read-Permission"
+   }
+  },
+  "HttpApiPOSTnotificationsupdateIdreadEE60852E": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "POST /notifications/{updateId}/read",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPOSTnotificationsupdateIdreadNotificationsFnPOSTnotificationsupdateIdread6375A9A4"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--notifications--{updateId}--read/Resource"
+   }
+  },
+  "HttpApiPUTnotificationspreferencesNotificationsFnPUTnotificationspreferences3C744491": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "NotificationsFnB68E9A72",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/PUT--notifications--preferences/NotificationsFnPUT_notifications_preferences/Resource"
+   }
+  },
+  "HttpApiPUTnotificationspreferencesNotificationsFnPUTnotificationspreferencesPermissionF8EC6241": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "NotificationsFnB68E9A72",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/notifications/preferences"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/PUT--notifications--preferences/NotificationsFnPUT_notifications_preferences-Permission"
+   }
+  },
+  "HttpApiPUTnotificationspreferences68852C2F": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "PUT /notifications/preferences",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPUTnotificationspreferencesNotificationsFnPUTnotificationspreferences3C744491"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/PUT--notifications--preferences/Resource"
+   }
+  },
+  "HttpApiPOSTeventseventIdannouncementsNotificationsFnPOSTeventseventIdannouncements0820F17E": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "NotificationsFnB68E9A72",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--events--{eventId}--announcements/NotificationsFnPOST_events_{eventId}_announcements/Resource"
+   }
+  },
+  "HttpApiPOSTeventseventIdannouncementsNotificationsFnPOSTeventseventIdannouncementsPermissionE5551E3B": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "NotificationsFnB68E9A72",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/events/{eventId}/announcements"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--events--{eventId}--announcements/NotificationsFnPOST_events_{eventId}_announcements-Permission"
+   }
+  },
+  "HttpApiPOSTeventseventIdannouncements55F73D9C": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "POST /events/{eventId}/announcements",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPOSTeventseventIdannouncementsNotificationsFnPOSTeventseventIdannouncements0820F17E"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--events--{eventId}--announcements/Resource"
+   }
+  },
+  "HttpApiGETeventseventIdannouncementsNotificationsFnGETeventseventIdannouncementsE33CA961": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "NotificationsFnB68E9A72",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--events--{eventId}--announcements/NotificationsFnGET_events_{eventId}_announcements/Resource"
+   }
+  },
+  "HttpApiGETeventseventIdannouncementsNotificationsFnGETeventseventIdannouncementsPermissionF2FCB246": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "NotificationsFnB68E9A72",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/events/{eventId}/announcements"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--events--{eventId}--announcements/NotificationsFnGET_events_{eventId}_announcements-Permission"
+   }
+  },
+  "HttpApiGETeventseventIdannouncements91AC57AC": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "GET /events/{eventId}/announcements",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiGETeventseventIdannouncementsNotificationsFnGETeventseventIdannouncementsE33CA961"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--events--{eventId}--announcements/Resource"
+   }
+  },
+  "HttpApiPOSTeventseventIdannouncementsupdateIdpinNotificationsFnPOSTeventseventIdannouncementsupdateIdpin4EB84824": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "NotificationsFnB68E9A72",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--events--{eventId}--announcements--{updateId}--pin/NotificationsFnPOST_events_{eventId}_announcements_{updateId}_pin/Resource"
+   }
+  },
+  "HttpApiPOSTeventseventIdannouncementsupdateIdpinNotificationsFnPOSTeventseventIdannouncementsupdateIdpinPermission4C7E5DC8": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "NotificationsFnB68E9A72",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/events/{eventId}/announcements/{updateId}/pin"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--events--{eventId}--announcements--{updateId}--pin/NotificationsFnPOST_events_{eventId}_announcements_{updateId}_pin-Permission"
+   }
+  },
+  "HttpApiPOSTeventseventIdannouncementsupdateIdpinCB5272E6": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "POST /events/{eventId}/announcements/{updateId}/pin",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPOSTeventseventIdannouncementsupdateIdpinNotificationsFnPOSTeventseventIdannouncementsupdateIdpin4EB84824"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--events--{eventId}--announcements--{updateId}--pin/Resource"
+   }
+  },
+  "HttpApiDELETEeventseventIdannouncementsupdateIdNotificationsFnDELETEeventseventIdannouncementsupdateId13DB971C": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "NotificationsFnB68E9A72",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/DELETE--events--{eventId}--announcements--{updateId}/NotificationsFnDELETE_events_{eventId}_announcements_{updateId}/Resource"
+   }
+  },
+  "HttpApiDELETEeventseventIdannouncementsupdateIdNotificationsFnDELETEeventseventIdannouncementsupdateIdPermissionB2FD9528": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "NotificationsFnB68E9A72",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/events/{eventId}/announcements/{updateId}"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/DELETE--events--{eventId}--announcements--{updateId}/NotificationsFnDELETE_events_{eventId}_announcements_{updateId}-Permission"
+   }
+  },
+  "HttpApiDELETEeventseventIdannouncementsupdateId741F6A22": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "DELETE /events/{eventId}/announcements/{updateId}",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiDELETEeventseventIdannouncementsupdateIdNotificationsFnDELETEeventseventIdannouncementsupdateId13DB971C"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/DELETE--events--{eventId}--announcements--{updateId}/Resource"
+   }
+  },
+  "HttpApiPOSTtaskstaskIdexpensesExpensesFnPOSTtaskstaskIdexpensesA69861FC": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "ExpensesFn0CD3C177",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--tasks--{taskId}--expenses/ExpensesFnPOST_tasks_{taskId}_expenses/Resource"
+   }
+  },
+  "HttpApiPOSTtaskstaskIdexpensesExpensesFnPOSTtaskstaskIdexpensesPermission533926E4": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "ExpensesFn0CD3C177",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/tasks/{taskId}/expenses"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--tasks--{taskId}--expenses/ExpensesFnPOST_tasks_{taskId}_expenses-Permission"
+   }
+  },
+  "HttpApiPOSTtaskstaskIdexpenses43BC2A32": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "POST /tasks/{taskId}/expenses",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPOSTtaskstaskIdexpensesExpensesFnPOSTtaskstaskIdexpensesA69861FC"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--tasks--{taskId}--expenses/Resource"
+   }
+  },
+  "HttpApiGETtaskstaskIdexpensesExpensesFnGETtaskstaskIdexpenses565AA1AA": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "ExpensesFn0CD3C177",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--tasks--{taskId}--expenses/ExpensesFnGET_tasks_{taskId}_expenses/Resource"
+   }
+  },
+  "HttpApiGETtaskstaskIdexpensesExpensesFnGETtaskstaskIdexpensesPermission03435029": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "ExpensesFn0CD3C177",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/tasks/{taskId}/expenses"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--tasks--{taskId}--expenses/ExpensesFnGET_tasks_{taskId}_expenses-Permission"
+   }
+  },
+  "HttpApiGETtaskstaskIdexpenses0471324B": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "GET /tasks/{taskId}/expenses",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiGETtaskstaskIdexpensesExpensesFnGETtaskstaskIdexpenses565AA1AA"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--tasks--{taskId}--expenses/Resource"
+   }
+  },
+  "HttpApiPOSTexpensesexpenseIdapproveExpensesFnPOSTexpensesexpenseIdapproveA639F04A": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "ExpensesFn0CD3C177",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--expenses--{expenseId}--approve/ExpensesFnPOST_expenses_{expenseId}_approve/Resource"
+   }
+  },
+  "HttpApiPOSTexpensesexpenseIdapproveExpensesFnPOSTexpensesexpenseIdapprovePermissionE5BE52DA": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "ExpensesFn0CD3C177",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/expenses/{expenseId}/approve"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--expenses--{expenseId}--approve/ExpensesFnPOST_expenses_{expenseId}_approve-Permission"
+   }
+  },
+  "HttpApiPOSTexpensesexpenseIdapproveE3E39D86": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "POST /expenses/{expenseId}/approve",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPOSTexpensesexpenseIdapproveExpensesFnPOSTexpensesexpenseIdapproveA639F04A"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--expenses--{expenseId}--approve/Resource"
+   }
+  },
+  "HttpApiPOSTexpensesexpenseIdlogExpensesFnPOSTexpensesexpenseIdlogD21BFF71": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "ExpensesFn0CD3C177",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--expenses--{expenseId}--log/ExpensesFnPOST_expenses_{expenseId}_log/Resource"
+   }
+  },
+  "HttpApiPOSTexpensesexpenseIdlogExpensesFnPOSTexpensesexpenseIdlogPermission54089C2E": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "ExpensesFn0CD3C177",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/expenses/{expenseId}/log"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--expenses--{expenseId}--log/ExpensesFnPOST_expenses_{expenseId}_log-Permission"
+   }
+  },
+  "HttpApiPOSTexpensesexpenseIdlog257C89D8": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "POST /expenses/{expenseId}/log",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPOSTexpensesexpenseIdlogExpensesFnPOSTexpensesexpenseIdlogD21BFF71"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--expenses--{expenseId}--log/Resource"
+   }
+  },
+  "HttpApiPOSTexpensesexpenseIdsettleExpensesFnPOSTexpensesexpenseIdsettleF1B70949": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "ExpensesFn0CD3C177",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--expenses--{expenseId}--settle/ExpensesFnPOST_expenses_{expenseId}_settle/Resource"
+   }
+  },
+  "HttpApiPOSTexpensesexpenseIdsettleExpensesFnPOSTexpensesexpenseIdsettlePermission0594B602": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "ExpensesFn0CD3C177",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/expenses/{expenseId}/settle"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--expenses--{expenseId}--settle/ExpensesFnPOST_expenses_{expenseId}_settle-Permission"
+   }
+  },
+  "HttpApiPOSTexpensesexpenseIdsettleF2CB6474": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "POST /expenses/{expenseId}/settle",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPOSTexpensesexpenseIdsettleExpensesFnPOSTexpensesexpenseIdsettleF1B70949"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--expenses--{expenseId}--settle/Resource"
+   }
+  },
+  "HttpApiGETeventseventIdexpensesExpensesFnGETeventseventIdexpensesA30835FC": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "ExpensesFn0CD3C177",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--events--{eventId}--expenses/ExpensesFnGET_events_{eventId}_expenses/Resource"
+   }
+  },
+  "HttpApiGETeventseventIdexpensesExpensesFnGETeventseventIdexpensesPermission5A6FD3E5": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "ExpensesFn0CD3C177",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/events/{eventId}/expenses"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--events--{eventId}--expenses/ExpensesFnGET_events_{eventId}_expenses-Permission"
+   }
+  },
+  "HttpApiGETeventseventIdexpenses0A1567CA": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "GET /events/{eventId}/expenses",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiGETeventseventIdexpensesExpensesFnGETeventseventIdexpensesA30835FC"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/GET--events--{eventId}--expenses/Resource"
+   }
+  },
+  "HttpApiPOSTaisuggesttaskAIFnPOSTaisuggesttaskE1742844": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "AIFn6AFEC346",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--ai--suggest-task/AIFnPOST_ai_suggest-task/Resource"
+   }
+  },
+  "HttpApiPOSTaisuggesttaskAIFnPOSTaisuggesttaskPermission253B88AB": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "AIFn6AFEC346",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/ai/suggest-task"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--ai--suggest-task/AIFnPOST_ai_suggest-task-Permission"
+   }
+  },
+  "HttpApiPOSTaisuggesttaskCBC002A4": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "POST /ai/suggest-task",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPOSTaisuggesttaskAIFnPOSTaisuggesttaskE1742844"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--ai--suggest-task/Resource"
+   }
+  },
+  "HttpApiPOSTaisummarizeAIFnPOSTaisummarize3B255543": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "AIFn6AFEC346",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--ai--summarize/AIFnPOST_ai_summarize/Resource"
+   }
+  },
+  "HttpApiPOSTaisummarizeAIFnPOSTaisummarizePermission12654FBB": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "AIFn6AFEC346",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/ai/summarize"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--ai--summarize/AIFnPOST_ai_summarize-Permission"
+   }
+  },
+  "HttpApiPOSTaisummarize805DF9D1": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "POST /ai/summarize",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPOSTaisummarizeAIFnPOSTaisummarize3B255543"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--ai--summarize/Resource"
+   }
+  },
+  "HttpApiPOSTaichatAIFnPOSTaichat7E36A326": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "IntegrationType": "AWS_PROXY",
+    "IntegrationUri": {
+     "Fn::GetAtt": [
+      "AIFn6AFEC346",
+      "Arn"
+     ]
+    },
+    "PayloadFormatVersion": "2.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--ai--chat/AIFnPOST_ai_chat/Resource"
+   }
+  },
+  "HttpApiPOSTaichatAIFnPOSTaichatPermissionAF9EBEFC": {
+   "Type": "AWS::Lambda::Permission",
+   "Properties": {
+    "Action": "lambda:InvokeFunction",
+    "FunctionName": {
+     "Fn::GetAtt": [
+      "AIFn6AFEC346",
+      "Arn"
+     ]
+    },
+    "Principal": "apigateway.amazonaws.com",
+    "SourceArn": {
+     "Fn::Join": [
+      "",
+      [
+       "arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":execute-api:ap-southeast-2:423775198772:",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "/*/*/ai/chat"
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--ai--chat/AIFnPOST_ai_chat-Permission"
+   }
+  },
+  "HttpApiPOSTaichatF11373CA": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "JWT",
+    "AuthorizerId": {
+     "Ref": "HttpApiCognitoAuthE21C9FBF"
+    },
+    "RouteKey": "POST /ai/chat",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiPOSTaichatAIFnPOSTaichat7E36A326"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/HttpApi/POST--ai--chat/Resource"
+   }
+  },
+  "CDKMetadata": {
+   "Type": "AWS::CDK::Metadata",
+   "Properties": {
+    "Analytics": "v2:deflate64:H4sIAAAAAAAA/11Q0U4jMQz8Ft5TH/SQTvdYKqFDAlG1wD1WbtZsze4mq9hp1Yv230/JttDyNDP2jO1kCtNfv+H6CvcysVUzaXkDaaVoG4N7WSfra8fqIb0KhYX3rZm/u09+IvOWyel5a6wMpjo47Hy1gfSCm5aypZDByE9Id9E2VHJHNsIdSjY4gfTie7YllclgWuw2FUJ6xAOFNwrC3uX2hb6Pzuqxcc4XFDqWbMnr1yhCKjDLYBg7SEs/nlhw4Vu2h5IrbDCi1L8f58laURqBx3LQg9v5hi4NkFbRWqLK/EVWM996tmRWikpPaLfsyqpzPRjsuUalPR52U0h/VPtZz9mWIcuVYn3K1VRKSx91ZA9OqQ54eu43+eWbRd36wP8olNGfahjMksTHYMmUX8lL2NXZ9Ry1jzoY5yuCD/mxm97CzS1cX30I8yREp9wRLEf8DyoqqX1WAgAA"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MilkarStack/CDKMetadata/Default"
+   }
+  }
+ },
+ "Outputs": {
+  "ApiUrl": {
+   "Description": "API Gateway endpoint — paste as VITE_API_URL in Amplify",
+   "Value": {
+    "Fn::GetAtt": [
+     "HttpApiF5A9A8A7",
+     "ApiEndpoint"
+    ]
+   },
+   "Export": {
+    "Name": "MilkarApiUrl"
+   }
+  },
+  "UserPoolId": {
+   "Description": "Cognito User Pool ID — paste as VITE_USER_POOL_ID in Amplify",
+   "Value": {
+    "Ref": "UserPool6BA7E5F2"
+   },
+   "Export": {
+    "Name": "MilkarUserPoolId"
+   }
+  },
+  "UserPoolClientId": {
+   "Description": "Cognito User Pool Client ID — paste as VITE_USER_POOL_CLIENT_ID in Amplify",
+   "Value": {
+    "Ref": "UserPoolClient2F5918F7"
+   },
+   "Export": {
+    "Name": "MilkarUserPoolClientId"
+   }
+  },
+  "MediaBucketName": {
+   "Description": "S3 media bucket name",
+   "Value": {
+    "Ref": "MediaBucketBCBB02BA"
+   },
+   "Export": {
+    "Name": "MilkarMediaBucket"
+   }
+  },
+  "StateMachineArn": {
+   "Description": "Step Functions state machine ARN",
+   "Value": {
+    "Ref": "TaskLifecycle0744A3F7"
+   }
+  }
+ },
+ "Parameters": {
+  "BootstrapVersion": {
+   "Type": "AWS::SSM::Parameter::Value<String>",
+   "Default": "/cdk-bootstrap/hnb659fds/version",
+   "Description": "Version of the CDK Bootstrap resources in this environment, automatically retrieved from SSM Parameter Store. [cdk:skip]"
+  }
+ },
+ "Rules": {
+  "CheckBootstrapVersion": {
+   "Assertions": [
+    {
+     "Assert": {
+      "Fn::Not": [
+       {
+        "Fn::Contains": [
+         [
+          "1",
+          "2",
+          "3",
+          "4",
+          "5"
+         ],
+         {
+          "Ref": "BootstrapVersion"
+         }
+        ]
+       }
+      ]
+     },
+     "AssertDescription": "CDK bootstrap stack version 6 required. Please run 'cdk bootstrap' with a recent version of the CDK CLI."
+    }
+   ]
+  }
+ }
+}

@@ -11,8 +11,10 @@ import * as sns from 'aws-cdk-lib/aws-sns';
 import * as sfn from 'aws-cdk-lib/aws-stepfunctions';
 import * as sfnTasks from 'aws-cdk-lib/aws-stepfunctions-tasks';
 import * as iam from 'aws-cdk-lib/aws-iam';
-import * as logs from 'aws-cdk-lib/aws-logs';
 import * as path from 'path';
+
+// Resolve paths relative to the monorepo root (works from both src/lib and dist/lib)
+const PKG_ROOT = path.resolve(__dirname, '../../..');
 
 export class MilkarStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -50,6 +52,7 @@ export class MilkarStack extends cdk.Stack {
       authFlows: {
         userPassword: true,
         userSrp: true,
+        adminUserPassword: true, // enables ADMIN_NO_SRP_AUTH for server-side/testing calls
       },
       preventUserExistenceErrors: true,
     });
@@ -162,7 +165,7 @@ export class MilkarStack extends cdk.Stack {
     const sharedLayer = new lambda.LayerVersion(this, 'SharedLayer', {
       layerVersionName: 'milkar-shared',
       code: lambda.Code.fromAsset(
-        path.join(__dirname, '../../backend/layers/shared'),
+        path.join(PKG_ROOT, 'backend/layers/shared'),
       ),
       compatibleRuntimes: [lambda.Runtime.NODEJS_20_X],
       description: 'Shared utilities and AWS SDK clients',
@@ -204,7 +207,8 @@ export class MilkarStack extends cdk.Stack {
     }));
     lambdaRole.addToPolicy(new iam.PolicyStatement({
       actions: ['cognito-idp:AdminGetUser', 'cognito-idp:AdminUpdateUserAttributes', 'cognito-idp:AdminDeleteUser'],
-      resources: [userPool.userPoolArn],
+      // Use '*' to avoid a circular dependency: UserPool → AuthFn trigger → LambdaRole → UserPool ARN → UserPool
+      resources: ['*'],
     }));
 
     // ─── Common Lambda environment variables ────────────────────────────
@@ -218,11 +222,14 @@ export class MilkarStack extends cdk.Stack {
       TRANSLATIONS_TABLE: translationsTable.tableName,
       EXPENSES_TABLE: expensesTable.tableName,
       MEDIA_BUCKET: mediaBucket.bucketName,
-      USER_POOL_ID: userPool.userPoolId,
-      USER_POOL_CLIENT_ID: userPoolClient.userPoolClientId,
       REGION: this.region,
       NOTIFICATIONS_TOPIC_ARN: notificationsTopic.topicArn,
       SES_FROM_EMAIL: this.node.tryGetContext('sesFromEmail') || 'noreply@example.com',
+      // NOTE: USER_POOL_ID / USER_POOL_CLIENT_ID are intentionally NOT here.
+      // AuthFn is a Cognito trigger of the UserPool, so if its env referenced the
+      // pool/client, CloudFormation would hit a circular dependency:
+      // UserPool → AuthFn → UserPoolClient → UserPool. Only profileFn needs them,
+      // and profileFn is not referenced by the UserPool.
     };
 
     const lambdaDefaults = {
@@ -232,7 +239,6 @@ export class MilkarStack extends cdk.Stack {
       environment: commonEnv,
       timeout: cdk.Duration.seconds(30),
       memorySize: 256,
-      logRetention: logs.RetentionDays.ONE_WEEK,
     };
 
     // ─── Step Functions state machine ───────────────────────────────────
@@ -242,9 +248,15 @@ export class MilkarStack extends cdk.Stack {
     const schedulerFn = new lambda.Function(this, 'SchedulerFn', {
       functionName: 'milkar-scheduler',
       handler: 'index.handler',
-      code: lambda.Code.fromAsset(path.join(__dirname, '../../backend/functions/scheduler')),
+      code: lambda.Code.fromAsset(path.join(PKG_ROOT, 'backend/functions/scheduler')),
       ...lambdaDefaults,
       timeout: cdk.Duration.seconds(60),
+      // Literal ARN (state machine name is fixed) — referencing the construct here
+      // would create the cycle SchedulerFn → TaskLifecycle → SchedulerFn.
+      environment: {
+        ...commonEnv,
+        STATE_MACHINE_ARN: `arn:aws:states:${this.region}:${this.account}:stateMachine:milkar-task-lifecycle`,
+      },
     });
 
     const checkTask = new sfnTasks.LambdaInvoke(this, 'CheckTaskStatus', {
@@ -287,13 +299,19 @@ export class MilkarStack extends cdk.Stack {
       time: sfn.WaitTime.duration(cdk.Duration.hours(1)),
     });
 
+    // A second wait used by the loop-back in the otherwise branch (CDK doesn't allow
+    // the same state node to have .next() called on it twice)
+    const waitAgain = new sfn.Wait(this, 'WaitAgain', {
+      time: sfn.WaitTime.duration(cdk.Duration.hours(2)),
+    });
+
     const route = new sfn.Choice(this, 'RouteByStatus')
       .when(sfn.Condition.stringEquals('$.checkResult.Payload.status', 'SEND_REMINDER'),
         sendReminder.next(waitAfterReminder).next(checkTask))
       .when(sfn.Condition.stringEquals('$.checkResult.Payload.status', 'ESCALATE'),
         escalate.next(done))
       .when(sfn.Condition.stringEquals('$.checkResult.Payload.status', 'DONE'), done)
-      .otherwise(waitForClaim.next(checkTask));
+      .otherwise(waitAgain.next(checkTask));
 
     const definition = waitForClaim.next(checkTask).next(route);
 
@@ -313,7 +331,7 @@ export class MilkarStack extends cdk.Stack {
     const authFn = new lambda.Function(this, 'AuthFn', {
       functionName: 'milkar-auth',
       handler: 'index.handler',
-      code: lambda.Code.fromAsset(path.join(__dirname, '../../backend/functions/auth')),
+      code: lambda.Code.fromAsset(path.join(PKG_ROOT, 'backend/functions/auth')),
       ...lambdaDefaults,
       environment: envWithSfn,
     });
@@ -321,15 +339,19 @@ export class MilkarStack extends cdk.Stack {
     const profileFn = new lambda.Function(this, 'ProfileFn', {
       functionName: 'milkar-profile',
       handler: 'profile.handler',
-      code: lambda.Code.fromAsset(path.join(__dirname, '../../backend/functions/auth')),
+      code: lambda.Code.fromAsset(path.join(PKG_ROOT, 'backend/functions/auth')),
       ...lambdaDefaults,
       environment: envWithSfn,
     });
+    // profileFn needs the pool IDs for account deletion (AdminDeleteUser); it is not
+    // part of any UserPool trigger, so these refs create no cycle.
+    profileFn.addEnvironment('USER_POOL_ID', userPool.userPoolId);
+    profileFn.addEnvironment('USER_POOL_CLIENT_ID', userPoolClient.userPoolClientId);
 
     const eventsFn = new lambda.Function(this, 'EventsFn', {
       functionName: 'milkar-events',
       handler: 'index.handler',
-      code: lambda.Code.fromAsset(path.join(__dirname, '../../backend/functions/events')),
+      code: lambda.Code.fromAsset(path.join(PKG_ROOT, 'backend/functions/events')),
       ...lambdaDefaults,
       environment: envWithSfn,
     });
@@ -337,7 +359,7 @@ export class MilkarStack extends cdk.Stack {
     const tasksFn = new lambda.Function(this, 'TasksFn', {
       functionName: 'milkar-tasks',
       handler: 'index.handler',
-      code: lambda.Code.fromAsset(path.join(__dirname, '../../backend/functions/tasks')),
+      code: lambda.Code.fromAsset(path.join(PKG_ROOT, 'backend/functions/tasks')),
       ...lambdaDefaults,
       timeout: cdk.Duration.seconds(60),
       environment: envWithSfn,
@@ -346,7 +368,7 @@ export class MilkarStack extends cdk.Stack {
     const reviewsFn = new lambda.Function(this, 'ReviewsFn', {
       functionName: 'milkar-reviews',
       handler: 'index.handler',
-      code: lambda.Code.fromAsset(path.join(__dirname, '../../backend/functions/reviews')),
+      code: lambda.Code.fromAsset(path.join(PKG_ROOT, 'backend/functions/reviews')),
       ...lambdaDefaults,
       environment: envWithSfn,
     });
@@ -354,7 +376,7 @@ export class MilkarStack extends cdk.Stack {
     const translationsFn = new lambda.Function(this, 'TranslationsFn', {
       functionName: 'milkar-translations',
       handler: 'index.handler',
-      code: lambda.Code.fromAsset(path.join(__dirname, '../../backend/functions/translations')),
+      code: lambda.Code.fromAsset(path.join(PKG_ROOT, 'backend/functions/translations')),
       ...lambdaDefaults,
       environment: envWithSfn,
     });
@@ -362,7 +384,7 @@ export class MilkarStack extends cdk.Stack {
     const mediaFn = new lambda.Function(this, 'MediaFn', {
       functionName: 'milkar-media',
       handler: 'index.handler',
-      code: lambda.Code.fromAsset(path.join(__dirname, '../../backend/functions/media')),
+      code: lambda.Code.fromAsset(path.join(PKG_ROOT, 'backend/functions/media')),
       ...lambdaDefaults,
       environment: envWithSfn,
     });
@@ -370,7 +392,7 @@ export class MilkarStack extends cdk.Stack {
     const voiceFn = new lambda.Function(this, 'VoiceFn', {
       functionName: 'milkar-voice',
       handler: 'index.handler',
-      code: lambda.Code.fromAsset(path.join(__dirname, '../../backend/functions/voice')),
+      code: lambda.Code.fromAsset(path.join(PKG_ROOT, 'backend/functions/voice')),
       ...lambdaDefaults,
       timeout: cdk.Duration.seconds(60),
       environment: envWithSfn,
@@ -379,7 +401,7 @@ export class MilkarStack extends cdk.Stack {
     const notificationsFn = new lambda.Function(this, 'NotificationsFn', {
       functionName: 'milkar-notifications',
       handler: 'index.handler',
-      code: lambda.Code.fromAsset(path.join(__dirname, '../../backend/functions/notifications')),
+      code: lambda.Code.fromAsset(path.join(PKG_ROOT, 'backend/functions/notifications')),
       ...lambdaDefaults,
       environment: envWithSfn,
     });
@@ -387,7 +409,7 @@ export class MilkarStack extends cdk.Stack {
     const expensesFn = new lambda.Function(this, 'ExpensesFn', {
       functionName: 'milkar-expenses',
       handler: 'index.handler',
-      code: lambda.Code.fromAsset(path.join(__dirname, '../../backend/functions/expenses')),
+      code: lambda.Code.fromAsset(path.join(PKG_ROOT, 'backend/functions/expenses')),
       ...lambdaDefaults,
       environment: envWithSfn,
     });
@@ -395,26 +417,28 @@ export class MilkarStack extends cdk.Stack {
     const aiFn = new lambda.Function(this, 'AIFn', {
       functionName: 'milkar-ai',
       handler: 'index.handler',
-      code: lambda.Code.fromAsset(path.join(__dirname, '../../backend/functions/ai')),
+      code: lambda.Code.fromAsset(path.join(PKG_ROOT, 'backend/functions/ai')),
       ...lambdaDefaults,
       timeout: cdk.Duration.seconds(60),
       environment: envWithSfn,
     });
 
-    // Wire scheduler's STATE_MACHINE_ARN now that the state machine exists
-    schedulerFn.addEnvironment('STATE_MACHINE_ARN', stateMachine.stateMachineArn);
+    // STATE_MACHINE_ARN is set as a literal on schedulerFn (see above) to avoid the
+    // SchedulerFn ↔ TaskLifecycle circular dependency.
 
-    // Allow state machine to invoke scheduler
-    stateMachine.grantStartExecution(lambdaRole);
-
-    // Allow Cognito to invoke auth trigger
+    // Allow Cognito to invoke auth trigger using a region-scoped wildcard to avoid
+    // the circular dependency from referencing userPool.userPoolArn (UserPool → AuthFn → UserPool)
     authFn.addPermission('CognitoInvoke', {
       principal: new iam.ServicePrincipal('cognito-idp.amazonaws.com'),
-      sourceArn: userPool.userPoolArn,
+      sourceArn: `arn:aws:cognito-idp:${this.region}:${this.account}:userpool/*`,
     });
 
-    // Wire post-confirmation trigger
-    userPool.addTrigger(cognito.UserPoolOperation.POST_CONFIRMATION, authFn);
+    // Wire post-confirmation trigger via the L1 (CfnUserPool) escape hatch to avoid
+    // the CDK L2 addTrigger circular dependency
+    const cfnUserPool = userPool.node.defaultChild as cognito.CfnUserPool;
+    cfnUserPool.lambdaConfig = {
+      postConfirmation: authFn.functionArn,
+    };
 
     // ─── HTTP API (API Gateway v2) ───────────────────────────────────────
     const httpApi = new apigwv2.HttpApi(this, 'HttpApi', {
@@ -426,9 +450,11 @@ export class MilkarStack extends cdk.Stack {
       },
     });
 
+    // Use Lazy to build the issuer URL string without creating a CFN dependency from
+    // the authorizer back to the UserPool (which would complete the circular dependency chain).
     const cognitoAuthorizer = new apigwv2Auth.HttpJwtAuthorizer(
       'CognitoAuth',
-      `https://cognito-idp.${this.region}.amazonaws.com/${userPool.userPoolId}`,
+      cdk.Lazy.string({ produce: () => `https://cognito-idp.${this.region}.amazonaws.com/${userPool.userPoolId}` }),
       {
         jwtAudience: [userPoolClient.userPoolClientId],
       }

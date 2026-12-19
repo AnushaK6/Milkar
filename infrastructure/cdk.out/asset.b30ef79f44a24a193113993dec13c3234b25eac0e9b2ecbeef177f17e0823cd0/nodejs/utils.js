@@ -1,0 +1,141 @@
+const { DynamoDBClient } = require('@aws-sdk/client-dynamodb');
+const { DynamoDBDocumentClient, GetCommand, PutCommand, UpdateCommand, DeleteCommand, QueryCommand, ScanCommand } = require('@aws-sdk/lib-dynamodb');
+const { TranslateClient, TranslateTextCommand } = require('@aws-sdk/client-translate');
+const { SNSClient, PublishCommand } = require('@aws-sdk/client-sns');
+const { SESClient, SendEmailCommand } = require('@aws-sdk/client-ses');
+
+const region = process.env.REGION || 'ap-southeast-2';
+
+const ddbClient = new DynamoDBClient({ region });
+const ddb = DynamoDBDocumentClient.from(ddbClient);
+const translate = new TranslateClient({ region });
+const sns = new SNSClient({ region });
+const ses = new SESClient({ region });
+
+// ─── DynamoDB helpers ──────────────────────────────────────────────────────
+const db = {
+  get: (TableName, Key) => ddb.send(new GetCommand({ TableName, Key })),
+  put: (TableName, Item) => ddb.send(new PutCommand({ TableName, Item })),
+  update: (TableName, Key, UpdateExpression, ExpressionAttributeValues, ExpressionAttributeNames, ConditionExpression) =>
+    ddb.send(new UpdateCommand({
+      TableName, Key, UpdateExpression,
+      ExpressionAttributeValues, ExpressionAttributeNames,
+      ConditionExpression,
+      ReturnValues: 'ALL_NEW'
+    })),
+  delete: (TableName, Key) => ddb.send(new DeleteCommand({ TableName, Key })),
+  query: (params) => ddb.send(new QueryCommand(params)),
+  scan: (params) => ddb.send(new ScanCommand(params)),
+};
+
+// ─── HTTP response helpers ────────────────────────────────────────────────
+const ok = (body, statusCode = 200) => ({
+  statusCode,
+  headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+  body: JSON.stringify(body),
+});
+
+const err = (message, statusCode = 400) => ({
+  statusCode,
+  headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+  body: JSON.stringify({ error: message }),
+});
+
+// ─── Extract caller user ID from JWT claims ────────────────────────────────
+const getUserId = (event) => {
+  const claims = event.requestContext?.authorizer?.jwt?.claims;
+  return claims?.sub || null;
+};
+
+// ─── Translation helper with caching ──────────────────────────────────────
+const translateText = async (text, targetLang, sourceLang = 'auto') => {
+  if (!text || targetLang === sourceLang) return text;
+  const cacheKey = `${Buffer.from(text).toString('base64').slice(0, 50)}_${targetLang}`;
+  try {
+    const cached = await db.get(process.env.TRANSLATIONS_TABLE, { cacheKey });
+    if (cached.Item) return cached.Item.translatedText;
+  } catch (_) {}
+
+  const result = await translate.send(new TranslateTextCommand({
+    Text: text,
+    SourceLanguageCode: sourceLang,
+    TargetLanguageCode: targetLang,
+  }));
+  const translatedText = result.TranslatedText;
+
+  await db.put(process.env.TRANSLATIONS_TABLE, { cacheKey, translatedText, originalText: text, targetLang, createdAt: Date.now() }).catch(() => {});
+  return translatedText;
+};
+
+// ─── Translate an object's text fields into multiple languages ─────────────
+const translateForLanguages = async (texts, languages) => {
+  const results = {};
+  for (const lang of languages) {
+    results[lang] = {};
+    for (const [key, value] of Object.entries(texts)) {
+      if (value) results[lang][key] = await translateText(value, lang);
+    }
+  }
+  return results;
+};
+
+// ─── Send SNS notification ──────────────────────────────────────────────────
+const sendSNS = async (message, subject) => {
+  if (!process.env.NOTIFICATIONS_TOPIC_ARN) return;
+  await sns.send(new PublishCommand({
+    TopicArn: process.env.NOTIFICATIONS_TOPIC_ARN,
+    Message: message,
+    Subject: subject,
+  }));
+};
+
+// ─── Send SES email ─────────────────────────────────────────────────────────
+const sendEmail = async (toEmail, subject, body) => {
+  try {
+    await ses.send(new SendEmailCommand({
+      Source: process.env.SES_FROM_EMAIL || 'noreply@example.com',
+      Destination: { ToAddresses: [toEmail] },
+      Message: {
+        Subject: { Data: subject },
+        Body: { Html: { Data: body }, Text: { Data: body.replace(/<[^>]+>/g, '') } },
+      },
+    }));
+  } catch (e) {
+    console.error('SES send failed:', e.message);
+  }
+};
+
+// ─── Store an in-app notification ────────────────────────────────────────────
+const storeNotification = async (userId, eventId, type, message, metadata = {}) => {
+  const { v4: uuidv4 } = require('uuid');
+  const updateId = uuidv4();
+  const eventTtl = metadata.eventEndDate
+    ? Math.floor(new Date(metadata.eventEndDate).getTime() / 1000) + 7 * 24 * 3600
+    : Math.floor(Date.now() / 1000) + 90 * 24 * 3600;
+
+  await db.put(process.env.UPDATES_TABLE, {
+    updateId, userId, eventId, type, message, metadata,
+    read: false, createdAt: new Date().toISOString(), ttl: eventTtl,
+  });
+};
+
+// ─── Get event members' languages ────────────────────────────────────────────
+const getEventLanguages = async (eventId) => {
+  const result = await db.query({
+    TableName: process.env.MEMBERS_TABLE,
+    KeyConditionExpression: 'eventId = :eid',
+    ExpressionAttributeValues: { ':eid': eventId },
+  });
+  const langs = new Set(['en']);
+  for (const m of result.Items || []) {
+    if (m.preferredLanguage) langs.add(m.preferredLanguage);
+  }
+  return [...langs];
+};
+
+module.exports = {
+  db, ok, err, getUserId,
+  translateText, translateForLanguages,
+  sendSNS, sendEmail, storeNotification, getEventLanguages,
+  ddb, translate, sns, ses,
+};

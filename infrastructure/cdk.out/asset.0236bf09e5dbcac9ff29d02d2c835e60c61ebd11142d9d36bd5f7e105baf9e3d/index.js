@@ -1,0 +1,180 @@
+const { v4: uuidv4 } = require('uuid');
+const { db, ok, err, getUserId } = require('/opt/nodejs/utils');
+
+exports.handler = async (event) => {
+  const userId = getUserId(event);
+  if (!userId) return err('Unauthorized', 401);
+
+  const method = event.requestContext.http.method;
+  const path = event.requestContext.http.path;
+  const params = event.pathParameters || {};
+
+  // GET /notifications — user's in-app notifications
+  if (method === 'GET' && path === '/notifications') {
+    const result = await db.query({
+      TableName: process.env.UPDATES_TABLE,
+      IndexName: 'targetId-index',
+      KeyConditionExpression: 'targetId = :uid',
+      ExpressionAttributeValues: { ':uid': userId },
+      ScanIndexForward: false,
+      Limit: 50,
+    });
+    // Also query direct userId notifications
+    const direct = await db.scan({
+      TableName: process.env.UPDATES_TABLE,
+      FilterExpression: 'userId = :uid',
+      ExpressionAttributeValues: { ':uid': userId },
+      Limit: 100,
+    });
+
+    const all = [...(result.Items || []), ...(direct.Items || [])];
+    const unique = [...new Map(all.map((n) => [n.updateId, n])).values()];
+    unique.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+
+    return ok(unique.slice(0, 50));
+  }
+
+  // POST /notifications/:updateId/read
+  const readMatch = path.match(/^\/notifications\/([^/]+)\/read$/);
+  if (method === 'POST' && readMatch) {
+    const updateId = readMatch[1];
+    await db.update(process.env.UPDATES_TABLE, { updateId },
+      'SET #read = :r',
+      { ':r': true },
+      { '#read': 'read' }
+    );
+    return ok({ message: 'Marked as read' });
+  }
+
+  // PUT /notifications/preferences
+  if (method === 'PUT' && path === '/notifications/preferences') {
+    const body = JSON.parse(event.body || '{}');
+    const { emailEnabled, reminderEnabled } = body;
+    await db.update(process.env.USERS_TABLE, { userId },
+      'SET notifPrefs = :p',
+      { ':p': { emailEnabled: emailEnabled !== false, reminderEnabled: reminderEnabled !== false } },
+      {}
+    );
+    return ok({ message: 'Preferences updated' });
+  }
+
+  // Announcements
+  const eventId = params.eventId;
+
+  // POST /events/:eventId/announcements
+  const announcePath = path.match(/^\/events\/([^/]+)\/announcements$/);
+  if (method === 'POST' && announcePath) {
+    const member = await db.get(process.env.MEMBERS_TABLE, { eventId, userId });
+    if (!member.Item || member.Item.status !== 'approved') return err('Forbidden', 403);
+
+    const body = JSON.parse(event.body || '{}');
+    const { text } = body;
+    if (!text) return err('text is required');
+
+    const user = await db.get(process.env.USERS_TABLE, { userId });
+    const ev = await db.get(process.env.EVENTS_TABLE, { eventId });
+    const ttl = ev.Item?.date
+      ? Math.floor(new Date(ev.Item.date).getTime() / 1000) + 180 * 24 * 3600
+      : Math.floor(Date.now() / 1000) + 90 * 24 * 3600;
+
+    const updateId = uuidv4();
+    const announcement = {
+      updateId, eventId,
+      type: 'ANNOUNCEMENT',
+      text, userId,
+      userName: user.Item?.name || 'Unknown',
+      pinned: false,
+      createdAt: new Date().toISOString(),
+      ttl,
+    };
+    await db.put(process.env.UPDATES_TABLE, announcement);
+
+    // Notify all members
+    const members = await db.query({
+      TableName: process.env.MEMBERS_TABLE,
+      KeyConditionExpression: 'eventId = :eid',
+      ExpressionAttributeValues: { ':eid': eventId },
+    });
+    for (const m of members.Items || []) {
+      if (m.userId !== userId && m.status === 'approved') {
+        await db.put(process.env.UPDATES_TABLE, {
+          updateId: uuidv4(),
+          userId: m.userId,
+          eventId,
+          type: 'ANNOUNCEMENT_NOTIFY',
+          message: `${user.Item?.name}: ${text.slice(0, 80)}`,
+          metadata: { announcementId: updateId },
+          read: false,
+          createdAt: new Date().toISOString(),
+          ttl,
+        });
+      }
+    }
+
+    return ok(announcement, 201);
+  }
+
+  // GET /events/:eventId/announcements
+  if (method === 'GET' && announcePath) {
+    const member = await db.get(process.env.MEMBERS_TABLE, { eventId, userId });
+    if (!member.Item) return err('Forbidden', 403);
+
+    const result = await db.query({
+      TableName: process.env.UPDATES_TABLE,
+      IndexName: 'targetId-index',
+      KeyConditionExpression: 'targetId = :eid',
+      ExpressionAttributeValues: { ':eid': eventId },
+    });
+
+    // Also scan for announcements by eventId
+    const scanned = await db.scan({
+      TableName: process.env.UPDATES_TABLE,
+      FilterExpression: 'eventId = :eid AND #type = :t',
+      ExpressionAttributeValues: { ':eid': eventId, ':t': 'ANNOUNCEMENT' },
+      ExpressionAttributeNames: { '#type': 'type' },
+    });
+
+    const all = [...(result.Items || []), ...(scanned.Items || [])].filter(
+      (a) => a.type === 'ANNOUNCEMENT'
+    );
+    const unique = [...new Map(all.map((a) => [a.updateId, a])).values()];
+    unique.sort((a, b) => {
+      if (a.pinned && !b.pinned) return -1;
+      if (!a.pinned && b.pinned) return 1;
+      return new Date(b.createdAt) - new Date(a.createdAt);
+    });
+
+    return ok(unique);
+  }
+
+  // POST /events/:eventId/announcements/:updateId/pin
+  const pinMatch = path.match(/^\/events\/([^/]+)\/announcements\/([^/]+)\/pin$/);
+  if (method === 'POST' && pinMatch) {
+    const announcementEventId = pinMatch[1];
+    const updateId = pinMatch[2];
+    const member = await db.get(process.env.MEMBERS_TABLE, { eventId: announcementEventId, userId });
+    if (!['creator', 'admin'].includes(member.Item?.role)) return err('Forbidden', 403);
+
+    const ann = await db.get(process.env.UPDATES_TABLE, { updateId });
+    const newPinned = !ann.Item?.pinned;
+    await db.update(process.env.UPDATES_TABLE, { updateId },
+      'SET pinned = :p',
+      { ':p': newPinned },
+      {}
+    );
+    return ok({ message: newPinned ? 'Pinned' : 'Unpinned', pinned: newPinned });
+  }
+
+  // DELETE /events/:eventId/announcements/:updateId
+  const deleteMatch = path.match(/^\/events\/([^/]+)\/announcements\/([^/]+)$/);
+  if (method === 'DELETE' && deleteMatch) {
+    const announcementEventId = deleteMatch[1];
+    const updateId = deleteMatch[2];
+    const member = await db.get(process.env.MEMBERS_TABLE, { eventId: announcementEventId, userId });
+    if (!['creator', 'admin'].includes(member.Item?.role)) return err('Forbidden', 403);
+    await db.delete(process.env.UPDATES_TABLE, { updateId });
+    return ok({ message: 'Announcement deleted' });
+  }
+
+  return err('Not found', 404);
+};

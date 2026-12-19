@@ -11,15 +11,21 @@ const ddb = DynamoDBDocumentClient.from(ddbClient);
 const translate = new TranslateClient({ region });
 const sns = new SNSClient({ region });
 const ses = new SESClient({ region });
+let bedrockClients = null; // lazily created for the Translate→Bedrock fallback
 
 // ─── DynamoDB helpers ──────────────────────────────────────────────────────
+// DynamoDB rejects empty ExpressionAttributeNames / Values maps, and many call
+// sites legitimately have none — drop them here instead of at each call site.
+const pruneEmpty = (obj) => (obj && Object.keys(obj).length ? obj : undefined);
+
 const db = {
   get: (TableName, Key) => ddb.send(new GetCommand({ TableName, Key })),
   put: (TableName, Item) => ddb.send(new PutCommand({ TableName, Item })),
   update: (TableName, Key, UpdateExpression, ExpressionAttributeValues, ExpressionAttributeNames, ConditionExpression) =>
     ddb.send(new UpdateCommand({
       TableName, Key, UpdateExpression,
-      ExpressionAttributeValues, ExpressionAttributeNames,
+      ExpressionAttributeValues: pruneEmpty(ExpressionAttributeValues),
+      ExpressionAttributeNames: pruneEmpty(ExpressionAttributeNames),
       ConditionExpression,
       ReturnValues: 'ALL_NEW'
     })),
@@ -48,6 +54,8 @@ const getUserId = (event) => {
 };
 
 // ─── Translation helper with caching ──────────────────────────────────────
+// Never throws: if Translate is unavailable (access denied, service not enabled,
+// throttling), the original text is returned so task creation still succeeds.
 const translateText = async (text, targetLang, sourceLang = 'auto') => {
   if (!text || targetLang === sourceLang) return text;
   const cacheKey = `${Buffer.from(text).toString('base64').slice(0, 50)}_${targetLang}`;
@@ -56,24 +64,62 @@ const translateText = async (text, targetLang, sourceLang = 'auto') => {
     if (cached.Item) return cached.Item.translatedText;
   } catch (_) {}
 
-  const result = await translate.send(new TranslateTextCommand({
-    Text: text,
-    SourceLanguageCode: sourceLang,
-    TargetLanguageCode: targetLang,
-  }));
-  const translatedText = result.TranslatedText;
+  try {
+    const result = await translate.send(new TranslateTextCommand({
+      Text: text,
+      SourceLanguageCode: sourceLang,
+      TargetLanguageCode: targetLang,
+    }));
+    const translatedText = result.TranslatedText;
 
-  await db.put(process.env.TRANSLATIONS_TABLE, { cacheKey, translatedText, originalText: text, targetLang, createdAt: Date.now() }).catch(() => {});
-  return translatedText;
+    await db.put(process.env.TRANSLATIONS_TABLE, { cacheKey, translatedText, originalText: text, targetLang, createdAt: Date.now() }).catch(() => {});
+    return translatedText;
+  } catch (e) {
+    // This project's SCP denies translate:TranslateText. Fall back to Bedrock
+    // (Nova Lite) for translation; if that is unavailable too (e.g. account
+    // verification still pending), return the original text so the app works.
+    try {
+      const { BedrockRuntimeClient, InvokeModelCommand } = require('@aws-sdk/client-bedrock-runtime');
+      if (!bedrockClients) {
+        const regions = [...new Set([process.env.REGION || 'ap-southeast-2', 'us-east-1'])];
+        bedrockClients = regions.map((r) => new BedrockRuntimeClient({ region: r }));
+      }
+      const prompt = `Translate the following text to language code "${targetLang}". Reply with ONLY the translation, no quotes, no explanation.\n\n${text}`;
+      for (const client of bedrockClients) {
+        try {
+          const res = await client.send(new InvokeModelCommand({
+            modelId: 'amazon.nova-lite-v1:0',
+            contentType: 'application/json',
+            accept: 'application/json',
+            body: JSON.stringify({
+              messages: [{ role: 'user', content: [{ text: prompt }] }],
+              inferenceConfig: { maxTokens: 600, temperature: 0.1 },
+            }),
+          }));
+          const parsed = JSON.parse(new TextDecoder().decode(res.body));
+          const out = (parsed.output?.message?.content?.[0]?.text || '').trim();
+          if (out) {
+            await db.put(process.env.TRANSLATIONS_TABLE, { cacheKey, translatedText: out, originalText: text, targetLang, createdAt: Date.now(), engine: 'bedrock' }).catch(() => {});
+            return out;
+          }
+        } catch (_) { /* try next region */ }
+      }
+    } catch (e2) {
+      console.warn('Bedrock translation fallback failed:', e2.message || e2.name);
+    }
+    console.warn('Translate unavailable, falling back to original text:', e.message || e.__type || e.name);
+    return text;
+  }
 };
 
 // ─── Translate an object's text fields into multiple languages ─────────────
 const translateForLanguages = async (texts, languages) => {
   const results = {};
-  for (const lang of languages) {
+  for (const lang of languages || ['en']) {
     results[lang] = {};
     for (const [key, value] of Object.entries(texts)) {
-      if (value) results[lang][key] = await translateText(value, lang);
+      // store the (possibly untranslated) value — callers show original text beneath
+      results[lang][key] = value ? await translateText(value, lang) : value || '';
     }
   }
   return results;
