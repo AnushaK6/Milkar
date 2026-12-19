@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Phone, Shield, UserMinus, ChevronDown, UserCheck } from 'lucide-react';
+import { ArrowLeft, Phone, Shield, UserMinus, ChevronDown, UserCheck, Share2, UserPlus } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import type { Member, Event } from '../lib/types';
 import { BottomNav } from '../components/BottomNav';
+import { InviteModal } from '../components/InviteModal';
 import toast from 'react-hot-toast';
 
 export function PeopleScreen() {
@@ -28,6 +29,8 @@ export function PeopleScreen() {
 
   const isAdmin = event?.role === 'creator' || event?.role === 'admin';
   const isCreator = event?.role === 'creator';
+  const [showInvite, setShowInvite] = useState(false);
+  const inviteLink = event ? `${window.location.origin}/#/join/${event.inviteCode}` : '';
 
   const approveMutation = useMutation({
     mutationFn: (uid: string) => api.post(`/events/${eventId}/members/${uid}/approve`),
@@ -59,8 +62,22 @@ export function PeopleScreen() {
       <div className="bg-indigo-600 text-white px-4 pt-12 pb-4">
         <div className="flex items-center gap-3">
           <button onClick={() => navigate(`/events/${eventId}`)}><ArrowLeft size={20} /></button>
-          <h1 className="text-lg font-bold">People</h1>
+          <h1 className="text-lg font-bold flex-1">People</h1>
           <span className="text-indigo-200 text-sm">({approved.length} members)</span>
+          <button
+            onClick={() => setShowInvite(true)}
+            className="p-2 bg-indigo-500 rounded-full"
+            title="Invite / share"
+          >
+            <UserPlus size={16} />
+          </button>
+          <button
+            onClick={() => { navigator.clipboard.writeText(`${event?.inviteCode || ''} — ${inviteLink}`); toast.success('Invite code + link copied'); }}
+            className="p-2 bg-indigo-500 rounded-full"
+            title="Copy invite code/link"
+          >
+            <Share2 size={16} />
+          </button>
         </div>
       </div>
 
@@ -153,6 +170,8 @@ export function PeopleScreen() {
       </div>
 
       <BottomNav eventId={eventId!} active="people" />
+
+      {showInvite && event && <InviteModal event={event} onClose={() => setShowInvite(false)} />}
     </div>
   );
 }

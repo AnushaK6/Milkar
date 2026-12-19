@@ -1,9 +1,11 @@
 import { useState, useRef } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { Mic, MicOff, Sparkles, X } from 'lucide-react';
+import { Mic, MicOff, Sparkles, X, Loader2 } from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
 import { api } from '../lib/api';
 import toast from 'react-hot-toast';
 import type { AISuggestion, Priority, ProofType } from '../lib/types';
+import { uploadAttachment, transcribeLanguageCode } from '../lib/uploads';
 
 interface Props {
   eventId: string;
@@ -14,9 +16,11 @@ interface Props {
 type Mode = 'choice' | 'text' | 'voice' | 'confirm';
 
 export function TaskCreationModal({ eventId, onClose, onCreated }: Props) {
+  const { user } = useAuth();
   const [mode, setMode] = useState<Mode>('choice');
   const [rawText, setRawText] = useState('');
   const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
   const [suggestion, setSuggestion] = useState<AISuggestion | null>(null);
 
   // Task form state
@@ -30,6 +34,64 @@ export function TaskCreationModal({ eventId, onClose, onCreated }: Props) {
 
   const mediaRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+
+  // ── Voice → S3 → Transcribe → AI parse ──────────────────────────────────
+  const transcribeRecording = async (blob: Blob) => {
+    setTranscribing(true);
+    try {
+      const uploaded = await uploadAttachment(
+        blob, `note-${Date.now()}.webm`, 'voice', eventId,
+      );
+      const started = await api.post<{ jobName: string }>('/voice/transcribe', {
+        audioUrl: uploaded.s3Uri,
+        languageCode: transcribeLanguageCode(user?.preferredLanguage),
+      });
+
+      // Poll Transcribe (typical short clips finish in ~10–30s)
+      let transcript = '';
+      for (let i = 0; i < 40; i++) {
+        await new Promise((r) => setTimeout(r, 3000));
+        const res = await api.get<{ status: string; transcript: string | null }>(
+          `/voice/transcribe/${encodeURIComponent(started.jobName)}`,
+        );
+        if (res.status === 'COMPLETED') { transcript = res.transcript || ''; break; }
+        if (res.status === 'FAILED') throw new Error('Transcription failed');
+      }
+      if (!transcript) throw new Error('Transcription timed out — please type the task instead');
+
+      setRawText(transcript);
+      aiSuggestMutation.mutate(transcript);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Voice processing failed');
+      setMode('text');
+    } finally {
+      setTranscribing(false);
+    }
+  };
+
+  const startRecording = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mr = new MediaRecorder(stream);
+      mediaRef.current = mr;
+      chunksRef.current = [];
+      mr.ondataavailable = (e) => chunksRef.current.push(e.data);
+      mr.onstop = async () => {
+        const blob = new Blob(chunksRef.current, { type: 'audio/webm' });
+        stream.getTracks().forEach((t) => t.stop());
+        await transcribeRecording(blob);
+      };
+      mr.start();
+      setRecording(true);
+    } catch {
+      toast.error('Microphone access denied');
+    }
+  };
+
+  const stopRecording = () => {
+    mediaRef.current?.stop();
+    setRecording(false);
+  };
 
   const aiSuggestMutation = useMutation({
     mutationFn: (text: string) => api.post<{ suggestion: AISuggestion }>('/ai/suggest-task', { rawText: text }),
@@ -60,32 +122,6 @@ export function TaskCreationModal({ eventId, onClose, onCreated }: Props) {
     onSuccess: () => { toast.success('Task created!'); onCreated(); },
     onError: (e: Error) => toast.error(e.message),
   });
-
-  const startRecording = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mr = new MediaRecorder(stream);
-      mediaRef.current = mr;
-      chunksRef.current = [];
-      mr.ondataavailable = (e) => chunksRef.current.push(e.data);
-      mr.onstop = async () => {
-        // const blob = new Blob(chunksRef.current, { type: 'audio/webm' });
-        // For voice transcription: upload blob to S3, then poll /voice/transcribe
-        toast('Recording saved. For voice transcription, please upload the audio via the voice API.', { icon: '🎙️' });
-        setMode('text');
-        stream.getTracks().forEach((t) => t.stop());
-      };
-      mr.start();
-      setRecording(true);
-    } catch {
-      toast.error('Microphone access denied');
-    }
-  };
-
-  const stopRecording = () => {
-    mediaRef.current?.stop();
-    setRecording(false);
-  };
 
   return (
     <div className="fixed inset-0 bg-black/50 z-50 flex items-end">
@@ -123,15 +159,28 @@ export function TaskCreationModal({ eventId, onClose, onCreated }: Props) {
 
           {mode === 'voice' && (
             <div className="text-center space-y-6 py-8">
-              <div className={`mx-auto w-24 h-24 rounded-full flex items-center justify-center ${recording ? 'bg-red-100 animate-pulse' : 'bg-indigo-100'}`}>
-                {recording ? <MicOff size={40} className="text-red-600" /> : <Mic size={40} className="text-indigo-600" />}
+              <div className={`mx-auto w-24 h-24 rounded-full flex items-center justify-center ${
+                transcribing ? 'bg-gray-100' : recording ? 'bg-red-100 animate-pulse' : 'bg-indigo-100'
+              }`}>
+                {transcribing
+                  ? <Loader2 size={40} className="text-gray-500 animate-spin" />
+                  : recording
+                    ? <MicOff size={40} className="text-red-600" />
+                    : <Mic size={40} className="text-indigo-600" />}
               </div>
-              <p className="text-gray-600">{recording ? 'Recording... tap to stop' : 'Tap to start recording'}</p>
+              <p className="text-gray-600">
+                {transcribing
+                  ? 'Transcribing with AWS Transcribe…'
+                  : recording
+                    ? 'Recording… tap stop when done'
+                    : 'Tap to start — speak in any language'}
+              </p>
               <button
                 onClick={recording ? stopRecording : startRecording}
-                className={`btn-primary px-8 ${recording ? 'bg-red-600 hover:bg-red-700' : ''}`}
+                disabled={transcribing}
+                className={`btn-primary px-8 ${recording ? 'bg-red-600 hover:bg-red-700' : ''} ${transcribing ? 'opacity-60' : ''}`}
               >
-                {recording ? 'Stop recording' : 'Start recording'}
+                {transcribing ? 'Working…' : recording ? 'Stop recording' : 'Start recording'}
               </button>
               <button onClick={() => setMode('text')} className="block mx-auto text-sm text-gray-400">
                 Switch to text

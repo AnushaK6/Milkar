@@ -18,9 +18,12 @@ export interface Event {
   eventId: string;
   name: string;
   date: string;
+  startDate?: string;
+  endDate?: string;
   place: string;
   description?: string;
   inviteCode: string;
+  invitedEmails?: string[];
   status: 'active' | 'ended';
   createdBy: string;
   createdAt: string;
@@ -58,7 +61,7 @@ export interface Task {
   createdAt: string;
   updatedAt: string;
   translations?: Record<string, { title: string; description: string }>;
-  proof?: { note?: string; voiceNoteUrl?: string; photoUrl?: string };
+  proof?: { note?: string; voiceNoteUrl?: string; photoUrl?: string; fileUrl?: string };
   comments?: Comment[];
   photoFlagged?: boolean;
   helpRequest?: { requestedBy: string; reason: string; additionalPeople: number };

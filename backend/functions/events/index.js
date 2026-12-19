@@ -8,6 +8,15 @@ const getRole = async (eventId, userId) => {
   return m.Item?.role || null;
 };
 
+const getMember = async (eventId, userId) => {
+  const m = await db.get(process.env.MEMBERS_TABLE, { eventId, userId });
+  return m.Item || null;
+};
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const effectiveEndDate = (item) => item.endDate || item.date;
+
 const assertRole = async (eventId, userId, ...allowed) => {
   const role = await getRole(eventId, userId);
   if (!role || !allowed.includes(role)) throw new Error('Forbidden');
@@ -23,18 +32,23 @@ exports.handler = async (event) => {
   const params = event.pathParameters || {};
 
   try {
-    // POST /events — create event
+    // POST /events — create event (dates are metadata: a single date or a range)
     if (method === 'POST' && path === '/events') {
       const body = JSON.parse(event.body || '{}');
-      const { name, date, place, description } = body;
-      if (!name || !date) return err('name and date are required');
+      const { name, date, startDate, endDate, place, description } = body;
+      const start = startDate || date;
+      if (!name || !start) return err('name and a start date are required');
 
       const eventId = uuidv4();
       const inviteCode = Math.random().toString(36).substring(2, 8).toUpperCase();
 
       const newEvent = {
-        eventId, name, date, place: place || '', description: description || '',
-        inviteCode, status: 'active', createdBy: userId,
+        eventId, name,
+        date: endDate || start, // legacy single-date field = event end (used for expiry)
+        startDate: start,
+        endDate: endDate || start,
+        place: place || '', description: description || '',
+        inviteCode, invitedEmails: [], status: 'active', createdBy: userId,
         createdAt: new Date().toISOString(),
       };
       await db.put(process.env.EVENTS_TABLE, newEvent);
@@ -89,16 +103,21 @@ exports.handler = async (event) => {
       if (!ev.Item) return err('Event not found', 404);
       const membership = await db.get(process.env.MEMBERS_TABLE, { eventId, userId });
       if (!membership.Item) return err('Not a member', 403);
-      return ok({ ...ev.Item, role: membership.Item.role });
+      return ok({ ...ev.Item, role: membership.Item.role, memberStatus: membership.Item.status });
     }
 
     // PUT /events/:eventId — update event
     if (method === 'PUT') {
       await assertRole(eventId, userId, ROLES.CREATOR, ROLES.ADMIN);
       const body = JSON.parse(event.body || '{}');
-      const allowed = ['name', 'date', 'place', 'description'];
+      const allowed = ['name', 'date', 'startDate', 'endDate', 'place', 'description'];
       const updates = {};
       for (const k of allowed) if (body[k] !== undefined) updates[k] = body[k];
+      // keep the legacy expiry-oriented date field aligned with the range end
+      if (updates.endDate || updates.startDate) {
+        updates.date = updates.endDate || updates.startDate ||
+          (await db.get(process.env.EVENTS_TABLE, { eventId })).Item?.endDate || '';
+      }
       updates.updatedAt = new Date().toISOString();
 
       const setExpr = Object.keys(updates).map((k) => `#${k} = :${k}`).join(', ');
@@ -122,7 +141,8 @@ exports.handler = async (event) => {
     if (method === 'POST' && path === `/events/${eventId}/end`) {
       await assertRole(eventId, userId, ROLES.CREATOR, ROLES.ADMIN);
       const endDate = new Date().toISOString();
-      const ttlSeconds = Math.floor(Date.now() / 1000) + 180 * 24 * 3600;
+      const evItem = (await db.get(process.env.EVENTS_TABLE, { eventId })).Item || {};
+      const ttlSeconds = Math.floor(new Date(effectiveEndDate(evItem) || endDate).getTime() / 1000) + 180 * 24 * 3600;
 
       await db.update(
         process.env.EVENTS_TABLE, { eventId },
@@ -145,7 +165,73 @@ exports.handler = async (event) => {
       return ok({ message: 'Event ended', endedAt: endDate });
     }
 
-    // POST /events/:eventId/join
+    // POST /events/:eventId/invite — invite people by email (alongside the share code)
+    const inviteMatch = path.match(/^\/events\/([^/]+)\/invite$/);
+    if (method === 'POST' && inviteMatch) {
+      await assertRole(eventId, userId, ROLES.CREATOR, ROLES.ADMIN);
+      const ev = await db.get(process.env.EVENTS_TABLE, { eventId });
+      if (!ev.Item) return err('Event not found', 404);
+
+      const body = JSON.parse(event.body || '{}');
+      const raw = body.emails || [];
+      const emails = [...new Set(
+        (Array.isArray(raw) ? raw : String(raw).split(/[\s,;]+/))
+          .map((e) => String(e).trim().toLowerCase())
+          .filter((e) => EMAIL_RE.test(e))
+      )];
+      if (!emails.length) return err('Provide at least one valid email');
+
+      const existing = new Set(ev.Item.invitedEmails || []);
+      const alreadyMembers = new Set(
+        (await db.query({
+          TableName: process.env.MEMBERS_TABLE,
+          KeyConditionExpression: 'eventId = :eid',
+          ExpressionAttributeValues: { ':eid': eventId },
+        }).then((r) => (r.Items || []).map((m) => m.email).filter(Boolean)))
+      );
+
+      const merged = [...new Set([...existing, ...emails])];
+      await db.update(process.env.EVENTS_TABLE, { eventId },
+        'SET invitedEmails = :i',
+        { ':i': merged }, {}
+      );
+
+      // Users who already have accounts are added (approved) immediately.
+      const usersScan = await db.scan({
+        TableName: process.env.USERS_TABLE,
+        FilterExpression: 'contains(:emails, email)',
+        ExpressionAttributeValues: { ':emails': emails },
+      }).catch(() => ({ Items: [] }));
+      const knownEmails = new Set((usersScan.Items || []).map((u) => (u.email || '').toLowerCase()));
+
+      let added = 0;
+      for (const email of emails) {
+        if (alreadyMembers.has(email)) continue;
+        if (knownEmails.has(email)) {
+          const target = (usersScan.Items || []).find((u) => (u.email || '').toLowerCase() === email);
+          await db.put(process.env.MEMBERS_TABLE, {
+            eventId, userId: target.userId, email,
+            role: ROLES.MEMBER, status: 'approved',
+            invitedAt: new Date().toISOString(),
+          });
+          await storeNotification(target.userId, eventId, 'INVITED_ADDED',
+            `You were invited to "${ev.Item.name}" — you're in!`, { eventId });
+          added += 1;
+        }
+      }
+
+      // Email invite for everyone else (SES sandbox may swallow unverified recipients — the code/link is always returned to share too)
+      const joinInfo = `Join "${ev.Item.name}" with invite code ${ev.Item.inviteCode}`;
+      for (const email of emails.filter((e) => !knownEmails.has(e))) {
+        await sendEmail(email, `You're invited: ${ev.Item.name}`,
+          `<p>You've been invited to help with <strong>${ev.Item.name}</strong> on Milkar.</p>
+           <p>Sign up, open the app, choose “Join Event” and enter code <strong>${ev.Item.inviteCode}</strong>.</p>`);
+      }
+
+      return ok({ invitedEmails: merged, addedImmediately: added, message: `${emails.length} invite(s) recorded` }, 201);
+    }
+
+    // POST /events/:eventId/join — invite-code join; pre-invited emails are auto-approved
     if (method === 'POST' && path === `/events/${eventId}/join`) {
       const ev = await db.get(process.env.EVENTS_TABLE, { eventId });
       if (!ev.Item) return err('Event not found', 404);
@@ -156,18 +242,31 @@ exports.handler = async (event) => {
         return ok({ message: 'Pending approval', status: 'pending' });
       }
 
+      const user = await db.get(process.env.USERS_TABLE, { userId });
+      const email = (user.Item?.email || '').toLowerCase();
+      const invited = (ev.Item.invitedEmails || []).map((e) => String(e).toLowerCase());
+
+      if (email && invited.includes(email)) {
+        await db.put(process.env.MEMBERS_TABLE, {
+          eventId, userId, email, role: ROLES.MEMBER, status: 'approved',
+          joinedAt: new Date().toISOString(),
+        });
+        await storeNotification(userId, eventId, 'JOIN_APPROVED',
+          `You were invited to "${ev.Item.name}" — welcome!`, { eventId });
+        return ok({ message: 'Invited member added', status: 'approved', role: ROLES.MEMBER });
+      }
+
       await db.put(process.env.MEMBERS_TABLE, {
-        eventId, userId, role: ROLES.MEMBER, status: 'pending',
+        eventId, userId, email, role: ROLES.MEMBER, status: 'pending',
         requestedAt: new Date().toISOString(),
       });
 
-      // Notify admins/creator
+      // Notify admins/creator (reuse the user record fetched above)
       const allMembers = await db.query({
         TableName: process.env.MEMBERS_TABLE,
         KeyConditionExpression: 'eventId = :eid',
         ExpressionAttributeValues: { ':eid': eventId },
       });
-      const user = await db.get(process.env.USERS_TABLE, { userId });
       const userName = user.Item?.name || 'Someone';
 
       for (const m of allMembers.Items || []) {
@@ -233,8 +332,9 @@ exports.handler = async (event) => {
 
     // GET /events/:eventId/members
     if (method === 'GET' && path === `/events/${eventId}/members`) {
-      await assertRole(eventId, userId, ROLES.CREATOR, ROLES.ADMIN, ROLES.MEMBER);
-      const myRole = await getRole(eventId, userId);
+      const me = await getMember(eventId, userId);
+      if (!me) return err('Forbidden', 403);
+      const myRole = me.role;
       const members = await db.query({
         TableName: process.env.MEMBERS_TABLE,
         KeyConditionExpression: 'eventId = :eid',

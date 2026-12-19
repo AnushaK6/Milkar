@@ -13,6 +13,14 @@ const getRole = async (eventId, userId) => {
   return m.Item?.role || null;
 };
 
+// Mutations are only for members whose join request has been approved.
+const requireApproved = async (eventId, userId) => {
+  const m = await db.get(process.env.MEMBERS_TABLE, { eventId, userId });
+  if (!m.Item) throw new Error('Forbidden');
+  if (m.Item.status !== 'approved') throw new Error('Waiting for approval');
+  return m.Item;
+};
+
 const startLifecycle = async (taskId, eventId, deadlineISO) => {
   if (!process.env.STATE_MACHINE_ARN) return;
   const deadline = new Date(deadlineISO).getTime();
@@ -41,8 +49,7 @@ exports.handler = async (event) => {
     const createMatch = path.match(/^\/events\/([^/]+)\/tasks$/);
     if (method === 'POST' && createMatch) {
       const eventId = createMatch[1];
-      const role = await getRole(eventId, userId);
-      if (!role) return err('Forbidden', 403);
+      await requireApproved(eventId, userId);
 
       const body = JSON.parse(event.body || '{}');
       const { title, description, priority, deadline, location, peopleNeeded, proofType, translations } = body;
@@ -139,6 +146,7 @@ exports.handler = async (event) => {
 
     // PUT /tasks/:taskId — edit task
     if (method === 'PUT' && path === `/tasks/${taskId}`) {
+      await requireApproved(eventId, userId);
       const canEdit = [ROLES.CREATOR, ROLES.ADMIN].includes(role) || task.createdBy === userId;
       if (!canEdit) return err('Forbidden', 403);
 
@@ -187,6 +195,7 @@ exports.handler = async (event) => {
 
     // DELETE /tasks/:taskId — cancel task
     if (method === 'DELETE' && path === `/tasks/${taskId}`) {
+      await requireApproved(eventId, userId);
       const canDelete = [ROLES.CREATOR, ROLES.ADMIN].includes(role) || task.createdBy === userId;
       if (!canDelete) return err('Forbidden', 403);
 
@@ -205,6 +214,7 @@ exports.handler = async (event) => {
 
     // POST /tasks/:taskId/claim — atomic claim with conditional write
     if (method === 'POST' && path === `/tasks/${taskId}/claim`) {
+      await requireApproved(eventId, userId);
       if (task.claimedBy?.includes(userId)) return err('You already claimed this task');
       if (task.status === STATUS.DONE || task.status === STATUS.APPROVED) return err('Task is already done');
 
@@ -241,6 +251,7 @@ exports.handler = async (event) => {
 
     // POST /tasks/:taskId/release
     if (method === 'POST' && path === `/tasks/${taskId}/release`) {
+      await requireApproved(eventId, userId);
       if (!task.claimedBy?.includes(userId)) return err('You have not claimed this task');
 
       const newClaimedBy = (task.claimedBy || []).filter((id) => id !== userId);
@@ -261,6 +272,7 @@ exports.handler = async (event) => {
 
     // POST /tasks/:taskId/request-help
     if (method === 'POST' && path === `/tasks/${taskId}/request-help`) {
+      await requireApproved(eventId, userId);
       if (!task.claimedBy?.includes(userId)) return err('Only people on this task can request help');
       const body = JSON.parse(event.body || '{}');
       const { additionalPeople, reason } = body;
@@ -285,15 +297,21 @@ exports.handler = async (event) => {
 
     // POST /tasks/:taskId/done — mark task done
     if (method === 'POST' && path === `/tasks/${taskId}/done`) {
+      await requireApproved(eventId, userId);
       if (!task.claimedBy?.includes(userId)) return err('Only people on this task can mark it done');
       const body = JSON.parse(event.body || '{}');
-      const { note, voiceNoteUrl, photoUrl } = body;
+      const { note, voiceNoteUrl, photoUrl, fileUrl } = body;
 
       await db.update(process.env.TASKS_TABLE, { taskId },
         'SET #status = :s, proof = :p, doneAt = :da, doneBy = :db, updatedAt = :now',
         {
           ':s': STATUS.DONE,
-          ':p': { note: note || '', voiceNoteUrl: voiceNoteUrl || null, photoUrl: photoUrl || null },
+          ':p': {
+            note: note || '',
+            voiceNoteUrl: voiceNoteUrl || null,
+            photoUrl: photoUrl || null,
+            fileUrl: fileUrl || null,
+          },
           ':da': new Date().toISOString(),
           ':db': userId,
           ':now': new Date().toISOString(),
@@ -310,6 +328,7 @@ exports.handler = async (event) => {
     // POST /tasks/:taskId/comments
     const commentPostMatch = path.match(/^\/tasks\/([^/]+)\/comments$/);
     if (method === 'POST' && commentPostMatch) {
+      await requireApproved(eventId, userId);
       const body = JSON.parse(event.body || '{}');
       const { text } = body;
       if (!text) return err('text is required');
@@ -345,6 +364,8 @@ exports.handler = async (event) => {
 
     return err('Not found', 404);
   } catch (e) {
+    if (e.message === 'Forbidden') return err('Forbidden', 403);
+    if (e.message === 'Waiting for approval') return err('Waiting for approval', 403);
     console.error(e);
     return err('Internal server error', 500);
   }

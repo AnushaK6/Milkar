@@ -111,6 +111,9 @@ export function HomeScreen() {
 
 function EventCard({ event, onClick }: { event: Event; onClick: () => void }) {
   const roleBadge = { creator: 'bg-purple-100 text-purple-700', admin: 'bg-blue-100 text-blue-700', member: 'bg-gray-100 text-gray-600' };
+  const start = (event.startDate || event.date || '').slice(0, 10);
+  const end = (event.endDate || '').slice(0, 10);
+  const dateLabel = start && end && end !== start ? `${start} → ${end}` : start;
 
   return (
     <button onClick={onClick} className="w-full bg-white rounded-xl shadow-sm border border-gray-100 p-4 text-left hover:shadow-md transition-shadow">
@@ -126,7 +129,7 @@ function EventCard({ event, onClick }: { event: Event; onClick: () => void }) {
           </div>
           <div className="flex items-center gap-3 text-sm text-gray-500">
             <span className="flex items-center gap-1">
-              <Calendar size={12} /> {new Date(event.date).toLocaleDateString()}
+              <Calendar size={12} /> {dateLabel}
             </span>
             {event.place && (
               <span className="flex items-center gap-1">

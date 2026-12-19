@@ -14,26 +14,34 @@ exports.handler = async (event) => {
   const method = event.requestContext.http.method;
   const path = event.requestContext.http.path;
 
-  // POST /media/presign — get a presigned upload URL
+  // POST /media/presign — presigned upload URL for any attachment kind.
+  // kinds: voice | proof | receipt | file. taskId is optional because voice notes
+  // (task drafting by speech) can be uploaded before a task exists.
   if (method === 'POST' && path === '/media/presign') {
     const body = JSON.parse(event.body || '{}');
-    const { fileName, contentType, taskId, eventId } = body;
+    const { fileName, contentType, taskId, eventId, kind } = body;
     if (!fileName || !contentType) return err('fileName and contentType are required');
 
-    const key = `events/${eventId}/tasks/${taskId}/${Date.now()}-${fileName}`;
-    const command = new PutObjectCommand({
-      Bucket: BUCKET,
-      Key: key,
-      ContentType: contentType,
+    const safeName = String(fileName).replace(/[^\w.\-]+/g, '_').slice(-80);
+    const k = ['voice', 'proof', 'receipt', 'file'].includes(kind) ? kind : 'file';
+
+    const key = (k === 'voice')
+      ? `events/${eventId || 'draft'}/voice/${Date.now()}-${userId.slice(0, 8)}-${safeName}`
+      : `events/${eventId || 'draft'}/tasks/${taskId || 'draft'}/${k}/${Date.now()}-${safeName}`;
+
+    const command = new PutObjectCommand({ Bucket: BUCKET, Key: key, ContentType: contentType });
+    const uploadUrl = await getSignedUrl(s3, command, { expiresIn: 900 });
+
+    return ok({
+      uploadUrl,
+      fileUrl: `https://${BUCKET}.s3.${process.env.REGION}.amazonaws.com/${encodeURIComponent(key)}`,
+      s3Uri: `s3://${BUCKET}/${key}`,
+      key,
+      kind: k,
     });
-
-    const uploadUrl = await getSignedUrl(s3, command, { expiresIn: 300 });
-    const fileUrl = `https://${BUCKET}.s3.${process.env.REGION}.amazonaws.com/${key}`;
-
-    return ok({ uploadUrl, fileUrl, key });
   }
 
-  // POST /media/process — run Rekognition face detection after upload
+  // POST /media/process — Rekognition face detection after a proof/receipt upload
   if (method === 'POST' && path === '/media/process') {
     const body = JSON.parse(event.body || '{}');
     const { key, taskId } = body;
@@ -50,15 +58,22 @@ exports.handler = async (event) => {
     }
 
     if (hasFaces) {
-      // Flag the task — photo is restricted to poster + admins pending review
+      // Faces found — restrict visibility to poster + admins until cleared
       await db.update(process.env.TASKS_TABLE, { taskId },
         'SET photoFlagged = :f, flaggedKey = :k',
-        { ':f': true, ':k': key },
-        {}
+        { ':f': true, ':k': key }, {}
       );
     }
 
-    return ok({ hasFaces, flagged: hasFaces });
+    // Signed read URL so the uploader can preview what landed in S3
+    let previewUrl = null;
+    try {
+      previewUrl = await getSignedUrl(s3, new GetObjectCommand({ Bucket: BUCKET, Key: key }), { expiresIn: 3600 });
+    } catch (e) {
+      console.error('presign read failed:', e.message);
+    }
+
+    return ok({ hasFaces, flagged: hasFaces, previewUrl });
   }
 
   return err('Not found', 404);

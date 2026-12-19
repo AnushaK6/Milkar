@@ -486,6 +486,7 @@ export class MilkarStack extends cdk.Stack {
     addRoute(apigwv2.HttpMethod.DELETE, '/events/{eventId}',                               eventsFn);
     addRoute(apigwv2.HttpMethod.POST,   '/events/{eventId}/end',                           eventsFn);
     addRoute(apigwv2.HttpMethod.POST,   '/events/{eventId}/join',                          eventsFn);
+    addRoute(apigwv2.HttpMethod.POST,   '/events/{eventId}/invite',                        eventsFn);
     addRoute(apigwv2.HttpMethod.GET,    '/events/join/{inviteCode}',                       eventsFn);
     addRoute(apigwv2.HttpMethod.GET,    '/events/{eventId}/members',                       eventsFn);
     addRoute(apigwv2.HttpMethod.POST,   '/events/{eventId}/members/{userId}/approve',      eventsFn);

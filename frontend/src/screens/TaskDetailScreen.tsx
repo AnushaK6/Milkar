@@ -1,14 +1,15 @@
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Phone, CheckCircle, XCircle, MessageCircle, DollarSign, ChevronDown, ChevronUp } from 'lucide-react';
+import { ArrowLeft, Phone, CheckCircle, XCircle, MessageCircle, DollarSign, ChevronDown, ChevronUp, Pencil, Image as ImageIcon, Paperclip, Mic2 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import type { Task, Member, Comment, Expense } from '../lib/types';
+import type { Task, Member, Comment, Expense, Priority, ProofType } from '../lib/types';
 import { PriorityBadge } from '../components/PriorityBadge';
 import { StatusBadge } from '../components/StatusBadge';
 import toast from 'react-hot-toast';
 import { formatDistanceToNow, format } from 'date-fns';
+import { uploadAttachment, processMedia } from '../lib/uploads';
 
 export function TaskDetailScreen() {
   const { taskId } = useParams<{ taskId: string }>();
@@ -24,6 +25,19 @@ export function TaskDetailScreen() {
   const [expenseAmount, setExpenseAmount] = useState('');
   const [expenseReason, setExpenseReason] = useState('');
   const [showHistory, setShowHistory] = useState(false);
+  const [showEdit, setShowEdit] = useState(false);
+  const [uploadingKind, setUploadingKind] = useState<string | null>(null);
+  const [proofPhoto, setProofPhoto] = useState<{ url: string; key: string } | null>(null);
+  const [proofFileUrl, setProofFileUrl] = useState<string | null>(null);
+  const [proofVoiceUrl, setProofVoiceUrl] = useState<string | null>(null);
+  // Editable fields (kept in sync when the task loads/changes)
+  const [eTitle, setETitle] = useState('');
+  const [eDescription, setEDescription] = useState('');
+  const [ePriority, setEPriority] = useState<Priority>('medium');
+  const [eDeadline, setEDeadline] = useState('');
+  const [eLocation, setELocation] = useState('');
+  const [ePeople, setEPeople] = useState(1);
+  const [eProofType, setEProofType] = useState<ProofType>('none');
 
   const { data: task, refetch } = useQuery({
     queryKey: ['task', taskId],
@@ -50,6 +64,20 @@ export function TaskDetailScreen() {
   const myId = user?.userId;
   const isClaimer = task?.claimedBy?.includes(myId || '') || false;
   const isPoster = task?.createdBy === myId;
+  const myMember = members.find((m) => m.userId === myId);
+  const isApprover = isPoster || myMember?.role === 'creator' || myMember?.role === 'admin';
+  const canEditTask = isApprover;
+  const taskEditable = task && !['done', 'approved', 'cancelled'].includes(task.status);
+
+  const syncEditFields = (t: Task) => {
+    setETitle(t.title);
+    setEDescription(t.description || '');
+    setEPriority(t.priority);
+    setEDeadline(t.deadline ? new Date(t.deadline).toISOString().slice(0, 16) : '');
+    setELocation(t.location || '');
+    setEPeople(t.peopleNeeded);
+    setEProofType(t.proofType);
+  };
 
   const claimMutation = useMutation({
     mutationFn: () => api.post(`/tasks/${taskId}/claim`),
@@ -64,10 +92,70 @@ export function TaskDetailScreen() {
   });
 
   const doneMutation = useMutation({
-    mutationFn: () => api.post(`/tasks/${taskId}/done`, { note: proofNote }),
+    mutationFn: () => api.post(`/tasks/${taskId}/done`, {
+      note: proofNote,
+      photoUrl: proofPhoto?.url,
+      fileUrl: proofFileUrl || undefined,
+      voiceNoteUrl: proofVoiceUrl || undefined,
+    }),
     onSuccess: () => { toast.success('Marked as done!'); setShowProof(false); refetch(); },
     onError: (e: Error) => toast.error(e.message),
   });
+
+  const editMutation = useMutation({
+    mutationFn: () => api.put(`/tasks/${taskId}`, {
+      title: eTitle,
+      description: eDescription,
+      priority: ePriority,
+      deadline: eDeadline ? new Date(eDeadline).toISOString() : undefined,
+      location: eLocation,
+      peopleNeeded: ePeople,
+      proofType: eProofType,
+    }),
+    onSuccess: () => { toast.success('Task updated — people on it were notified'); setShowEdit(false); refetch(); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const attachPhoto = async (file: File) => {
+    if (!task) return;
+    setUploadingKind('photo');
+    try {
+      const up = await uploadAttachment(file, file.name, 'proof', task.eventId, task.taskId);
+      const proc = await processMedia(up.key, task.taskId);
+      if (proc.flagged) toast('Faces detected — the photo will be visible to the poster and admins until cleared.', { icon: '⚠️' });
+      setProofPhoto({ url: up.fileUrl, key: up.key });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Photo upload failed');
+    } finally {
+      setUploadingKind(null);
+    }
+  };
+
+  const attachFile = async (file: File) => {
+    if (!task) return;
+    setUploadingKind('file');
+    try {
+      const up = await uploadAttachment(file, file.name, 'file', task.eventId, task.taskId);
+      setProofFileUrl(up.fileUrl);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'File upload failed');
+    } finally {
+      setUploadingKind(null);
+    }
+  };
+
+  const attachVoiceNote = async (file: File) => {
+    if (!task) return;
+    setUploadingKind('voice');
+    try {
+      const up = await uploadAttachment(file, file.name, 'voice', task.eventId, task.taskId);
+      setProofVoiceUrl(up.fileUrl);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Voice note upload failed');
+    } finally {
+      setUploadingKind(null);
+    }
+  };
 
   const reviewMutation = useMutation({
     mutationFn: (verdict: 'approved' | 'needs_fixing') =>
@@ -220,7 +308,7 @@ export function TaskDetailScreen() {
             </>
           )}
 
-          {isPoster && task.status === 'done' && (
+          {isApprover && task.status === 'done' && (
             <div className="space-y-2">
               <p className="text-sm text-gray-600 text-center font-medium">Review this task</p>
               <div className="flex gap-2">
@@ -241,18 +329,73 @@ export function TaskDetailScreen() {
           )}
         </div>
 
+        {/* Edit task */}
+        {canEditTask && taskEditable && (
+          <button
+            onClick={() => { syncEditFields(task); setShowEdit(!showEdit); }}
+            className="w-full border border-indigo-200 text-indigo-700 rounded-xl py-3 font-medium flex items-center justify-center gap-2"
+          >
+            <Pencil size={16} /> {showEdit ? 'Close editor' : 'Edit task details'}
+          </button>
+        )}
+
+        {showEdit && (
+          <div className="bg-white rounded-xl p-4 space-y-3">
+            <h3 className="text-sm font-semibold">Edit task</h3>
+            <input className="input" placeholder="Title" value={eTitle} onChange={(e) => setETitle(e.target.value)} />
+            <textarea className="input resize-none h-16" placeholder="Description" value={eDescription} onChange={(e) => setEDescription(e.target.value)} />
+            <div className="grid grid-cols-2 gap-3">
+              <select className="input" value={ePriority} onChange={(e) => setEPriority(e.target.value as Priority)}>
+                <option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option>
+              </select>
+              <input className="input" type="number" min={1} value={ePeople} onChange={(e) => setEPeople(Number(e.target.value))} placeholder="People needed" />
+            </div>
+            <input className="input" type="datetime-local" value={eDeadline} onChange={(e) => setEDeadline(e.target.value)} />
+            <input className="input" placeholder="Location" value={eLocation} onChange={(e) => setELocation(e.target.value)} />
+            <select className="input" value={eProofType} onChange={(e) => setEProofType(e.target.value as ProofType)}>
+              <option value="none">No proof required</option><option value="note">Note</option>
+              <option value="voice">Voice note</option><option value="photo">Photo</option>
+            </select>
+            <button onClick={() => editMutation.mutate()} disabled={editMutation.isPending || !eTitle.trim()} className="btn-primary w-full">
+              {editMutation.isPending ? 'Saving…' : 'Save task'}
+            </button>
+          </div>
+        )}
+
         {/* Proof submission */}
         {showProof && (
           <div className="bg-white rounded-xl p-4">
-            <h3 className="text-sm font-semibold mb-3">Add proof (optional)</h3>
+            <h3 className="text-sm font-semibold mb-3">Add proof</h3>
             <textarea
               className="input resize-none h-20 mb-3"
               placeholder="Add a note about what you did..."
               value={proofNote}
               onChange={(e) => setProofNote(e.target.value)}
             />
-            <button onClick={() => doneMutation.mutate()} className="btn-primary w-full">
-              {doneMutation.isPending ? 'Submitting...' : 'Submit as done'}
+
+            <div className="grid grid-cols-3 gap-2 mb-3">
+              <label className="flex flex-col items-center justify-center border border-indigo-200 text-indigo-700 rounded-xl py-3 text-xs cursor-pointer">
+                <ImageIcon size={18} className="mb-1" />
+                {uploadingKind === 'photo' ? 'Uploading…' : proofPhoto ? 'Photo ✓' : 'Photo'}
+                <input type="file" accept="image/*" className="hidden"
+                  onChange={(e) => e.target.files?.[0] && attachPhoto(e.target.files[0])} />
+              </label>
+              <label className="flex flex-col items-center justify-center border border-indigo-200 text-indigo-700 rounded-xl py-3 text-xs cursor-pointer">
+                <Mic2 size={18} className="mb-1" />
+                {uploadingKind === 'voice' ? 'Uploading…' : proofVoiceUrl ? 'Voice ✓' : 'Voice note'}
+                <input type="file" accept="audio/*" className="hidden"
+                  onChange={(e) => e.target.files?.[0] && attachVoiceNote(e.target.files[0])} />
+              </label>
+              <label className="flex flex-col items-center justify-center border border-indigo-200 text-indigo-700 rounded-xl py-3 text-xs cursor-pointer">
+                <Paperclip size={18} className="mb-1" />
+                {uploadingKind === 'file' ? 'Uploading…' : proofFileUrl ? 'File ✓' : 'File'}
+                <input type="file" className="hidden"
+                  onChange={(e) => e.target.files?.[0] && attachFile(e.target.files[0])} />
+              </label>
+            </div>
+
+            <button onClick={() => doneMutation.mutate()} disabled={doneMutation.isPending} className="btn-primary w-full">
+              {doneMutation.isPending ? 'Submitting…' : 'Submit as done'}
             </button>
           </div>
         )}
@@ -285,10 +428,18 @@ export function TaskDetailScreen() {
           <div className="bg-white rounded-xl p-4">
             <h3 className="text-sm font-semibold mb-2">Completion proof</h3>
             {task.proof.note && <p className="text-sm text-gray-700">{task.proof.note}</p>}
-            {task.photoFlagged && !isPoster && (
+            {task.proof.voiceNoteUrl && (
+              <audio controls src={task.proof.voiceNoteUrl} className="mt-2 w-full" />
+            )}
+            {task.proof.fileUrl && (
+              <a href={task.proof.fileUrl} target="_blank" rel="noreferrer" className="text-sm text-indigo-600 underline mt-2 inline-block">
+                Attached file
+              </a>
+            )}
+            {task.photoFlagged && !isApprover && (
               <p className="text-xs text-orange-600 mt-1">Photo pending admin review</p>
             )}
-            {task.proof.photoUrl && (isPoster || !task.photoFlagged) && (
+            {task.proof.photoUrl && (isApprover || !task.photoFlagged) && (
               <img src={task.proof.photoUrl} className="mt-2 rounded-lg w-full object-cover max-h-48" alt="proof" />
             )}
           </div>

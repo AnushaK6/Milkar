@@ -9,13 +9,19 @@ interface Props { onClose: () => void; onCreated: () => void; }
 
 export function CreateEventModal({ onClose, onCreated }: Props) {
   const [name, setName] = useState('');
-  const [date, setDate] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [place, setPlace] = useState('');
   const [description, setDescription] = useState('');
   const [created, setCreated] = useState<Event | null>(null);
 
   const createMutation = useMutation({
-    mutationFn: () => api.post<Event>('/events', { name, date, place, description }),
+    mutationFn: () => api.post<Event>('/events', {
+      name,
+      startDate,
+      endDate: endDate || startDate,
+      place, description,
+    }),
     onSuccess: (ev) => setCreated(ev),
     onError: (e: Error) => toast.error(e.message),
   });
@@ -34,12 +40,21 @@ export function CreateEventModal({ onClose, onCreated }: Props) {
           {!created ? (
             <div className="space-y-4">
               <input className="input" placeholder="Event name *" value={name} onChange={(e) => setName(e.target.value)} />
-              <input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs text-gray-500 mb-1 block">From *</label>
+                  <input className="input" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+                </div>
+                <div>
+                  <label className="text-xs text-gray-500 mb-1 block">To</label>
+                  <input className="input" type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+                </div>
+              </div>
               <input className="input" placeholder="Location" value={place} onChange={(e) => setPlace(e.target.value)} />
               <textarea className="input resize-none h-16" placeholder="Description (optional)" value={description} onChange={(e) => setDescription(e.target.value)} />
               <button
                 onClick={() => createMutation.mutate()}
-                disabled={!name || !date || createMutation.isPending}
+                disabled={!name || !startDate || createMutation.isPending}
                 className="btn-primary w-full"
               >
                 {createMutation.isPending ? 'Creating...' : 'Create event'}

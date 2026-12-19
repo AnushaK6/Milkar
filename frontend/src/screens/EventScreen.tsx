@@ -1,13 +1,16 @@
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Plus, Filter } from 'lucide-react';
+import { ArrowLeft, Plus, Filter, Bell, Settings, Share2 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import type { Event, Task, Member } from '../lib/types';
+import type { Event, Task, Member, Notification } from '../lib/types';
 import { TaskCard } from '../components/TaskCard';
 import { TaskCreationModal } from '../components/TaskCreationModal';
 import { BottomNav } from '../components/BottomNav';
+import { NotificationDrawer } from '../components/NotificationDrawer';
+import { EventEditModal } from '../components/EventEditModal';
+import { InviteModal } from '../components/InviteModal';
 
 type Tab = 'needs_people' | 'claimed' | 'done' | 'mine';
 
@@ -19,8 +22,11 @@ export function EventScreen() {
   const [showCreate, setShowCreate] = useState(false);
   const [filterPriority, setFilterPriority] = useState<string>('all');
   const [showFilters, setShowFilters] = useState(false);
+  const [showNotifications, setShowNotifications] = useState(false);
+  const [showEditEvent, setShowEditEvent] = useState(false);
+  const [showInvite, setShowInvite] = useState(false);
 
-  const { data: event } = useQuery({
+  const { data: event, refetch: refetchEvent } = useQuery({
     queryKey: ['event', eventId],
     queryFn: () => api.get<Event>(`/events/${eventId}`),
   });
@@ -36,7 +42,16 @@ export function EventScreen() {
     queryFn: () => api.get<Member[]>(`/events/${eventId}/members`),
   });
 
+  const { data: notifications = [] } = useQuery({
+    queryKey: ['notifications'],
+    queryFn: () => api.get<Notification[]>('/notifications'),
+    refetchInterval: 30000,
+  });
+  const unreadHere = notifications.filter((n) => !n.read && (!n.eventId || n.eventId === eventId)).length;
+
   const myUserId = user?.userId;
+  const isAdmin = event?.role === 'creator' || event?.role === 'admin';
+  const approvedMember = (event?.memberStatus ?? 'approved') === 'approved';
 
   const filteredTasks = tasks.filter((t) => {
     if (filterPriority !== 'all' && t.priority !== filterPriority) return false;
@@ -64,8 +79,24 @@ export function EventScreen() {
     (t) => t.claimedBy?.includes(myUserId || '') || t.createdBy === myUserId
   );
 
+  const volunteered = filteredTasks.filter(
+    (t) => t.claimedBy?.includes(myUserId || '') && t.createdBy !== myUserId
+  );
+  const posted = filteredTasks.filter((t) => t.createdBy === myUserId);
+
   const tabTasks = { needs_people: needsPeopleTasks, claimed: claimedTasks, done: doneTasks, mine: mineTasks };
   const currentTasks = tabTasks[activeTab];
+  // Needs-people stays one focused column; other tabs lay cards out side by side
+  // on wider screens (especially the Mine tab).
+  const listLayout = activeTab === 'needs_people'
+    ? 'space-y-3'
+    : 'grid grid-cols-1 sm:grid-cols-2 gap-3 items-start';
+
+  const dateRange = event
+    ? (event.startDate || event.endDate
+        ? `${(event.startDate || event.date || '').slice(0, 10)}${event.endDate && event.endDate !== (event.startDate || event.date) ? ` → ${event.endDate.slice(0, 10)}` : ''}`
+        : event.date)
+    : '';
 
   const memberMap = Object.fromEntries(members.map((m) => [m.userId, m]));
 
@@ -79,12 +110,32 @@ export function EventScreen() {
           </button>
           <div className="flex-1">
             <h1 className="text-lg font-bold">{event?.name}</h1>
-            <p className="text-indigo-200 text-xs">{event?.date} {event?.place && `· ${event.place}`}</p>
+            <p className="text-indigo-200 text-xs">
+              {dateRange} {event?.place && `· ${event.place}`}
+            </p>
           </div>
-          {event?.role && (
-            <span className="text-xs bg-indigo-500 px-2 py-1 rounded-full">{event.role}</span>
+          <button onClick={() => setShowNotifications(true)} className="relative p-2 bg-indigo-500 rounded-full">
+            <Bell size={16} />
+            {unreadHere > 0 && (
+              <span className="absolute -top-1 -right-1 bg-red-500 text-white text-xs rounded-full px-1.5 min-w-[18px]">
+                {unreadHere > 9 ? '9+' : unreadHere}
+              </span>
+            )}
+          </button>
+          {event && (
+            <button onClick={() => setShowInvite(true)} className="p-2 bg-indigo-500 rounded-full" title="Invite / share">
+              <Share2 size={16} />
+            </button>
+          )}
+          {isAdmin && (
+            <button onClick={() => setShowEditEvent(true)} className="p-2 bg-indigo-500 rounded-full" title="Edit event">
+              <Settings size={16} />
+            </button>
           )}
         </div>
+        {event?.role && (
+          <span className="text-xs bg-indigo-500 px-2 py-1 rounded-full">{event.role}</span>
+        )}
       </div>
 
       {/* Tabs */}
@@ -139,27 +190,86 @@ export function EventScreen() {
       </div>
 
       {/* Task list */}
-      <div className="px-4 py-4 space-y-3">
-        {currentTasks.length === 0 ? (
-          <div className="text-center py-12">
-            <p className="text-gray-400">No tasks here</p>
-          </div>
-        ) : (
-          currentTasks.map((task) => (
-            <TaskCard
-              key={task.taskId}
-              task={task}
-              currentUserId={myUserId || ''}
-              memberMap={memberMap}
-              onUpdate={refetchTasks}
-              onClick={() => navigate(`/tasks/${task.taskId}`)}
-            />
-          ))
-        )}
-      </div>
+      {activeTab === 'mine' ? (
+        <div className="px-4 py-4 space-y-6">
+          <section>
+            <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">
+              Volunteered for ({volunteered.length})
+            </h3>
+            {volunteered.length === 0 ? (
+              <p className="text-sm text-gray-400 py-2">Nothing claimed yet</p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+                {volunteered.map((task) => (
+                  <TaskCard
+                    key={task.taskId}
+                    task={task}
+                    currentUserId={myUserId || ''}
+                    memberMap={memberMap}
+                    onUpdate={refetchTasks}
+                    onClick={() => navigate(`/tasks/${task.taskId}`)}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section>
+            <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">
+              Posted by me ({posted.length})
+            </h3>
+            {posted.length === 0 ? (
+              <p className="text-sm text-gray-400 py-2">You haven't posted tasks</p>
+            ) : (
+              <>
+                <p className="text-xs text-gray-400 mb-2">
+                  Status and reviews of everything you posted live here — tap a card to review completions.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+                  {posted.map((task) => (
+                    <div key={task.taskId} className="relative">
+                      {task.status === 'done' && (
+                        <span className="absolute top-2 right-2 z-10 bg-amber-500 text-white text-xs px-2 py-0.5 rounded-full shadow">
+                          Review needed
+                        </span>
+                      )}
+                      <TaskCard
+                        task={task}
+                        currentUserId={myUserId || ''}
+                        memberMap={memberMap}
+                        onUpdate={refetchTasks}
+                        onClick={() => navigate(`/tasks/${task.taskId}`)}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </section>
+        </div>
+      ) : (
+        <div className={`px-4 py-4 ${listLayout}`}>
+          {currentTasks.length === 0 ? (
+            <div className="text-center py-12 sm:col-span-2">
+              <p className="text-gray-400">No tasks here</p>
+            </div>
+          ) : (
+            currentTasks.map((task) => (
+              <TaskCard
+                key={task.taskId}
+                task={task}
+                currentUserId={myUserId || ''}
+                memberMap={memberMap}
+                onUpdate={refetchTasks}
+                onClick={() => navigate(`/tasks/${task.taskId}`)}
+              />
+            ))
+          )}
+        </div>
+      )}
 
       {/* FAB */}
-      {event?.memberStatus === 'approved' && (
+      {approvedMember && (
         <button
           onClick={() => setShowCreate(true)}
           className="fixed bottom-24 right-4 bg-indigo-600 text-white rounded-full p-4 shadow-lg hover:bg-indigo-700 transition-colors z-20"
@@ -175,6 +285,16 @@ export function EventScreen() {
           onCreated={() => { refetchTasks(); setShowCreate(false); }}
         />
       )}
+
+      {showNotifications && <NotificationDrawer eventId={eventId} onClose={() => setShowNotifications(false)} />}
+      {showEditEvent && event && (
+        <EventEditModal
+          event={event}
+          onClose={() => setShowEditEvent(false)}
+          onSaved={() => { setShowEditEvent(false); refetchEvent(); }}
+        />
+      )}
+      {showInvite && event && <InviteModal event={event} onClose={() => setShowInvite(false)} />}
 
       <BottomNav eventId={eventId!} active="tasks" />
     </div>
