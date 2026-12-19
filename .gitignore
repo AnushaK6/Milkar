@@ -1,0 +1,26 @@
+# ── Dependencies ──────────────────────────────────────────────
+node_modules/
+
+# ── Build outputs ─────────────────────────────────────────────
+frontend/dist/
+infrastructure/dist/
+infrastructure/cdk.out/
+*.tsbuildinfo
+
+# ── Local env & secrets ────────────────────────────────────────
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# ── Logs & OS noise ────────────────────────────────────────────
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# ── Editors ─────────────────────────────────────────────────────
+.idea/
+.vscode/
+*.swp
