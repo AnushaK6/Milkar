@@ -1,7 +1,5 @@
 import { useState } from 'react';
-import {
-  signUp, signIn, confirmSignUp, resendSignUpCode,
-} from 'aws-amplify/auth';
+import { signUp, signIn, confirmSignUp, resendSignUpCode, signInWithRedirect } from 'aws-amplify/auth';
 import toast from 'react-hot-toast';
 
 type Mode = 'signin' | 'signup' | 'confirm';
@@ -93,6 +91,28 @@ export function AuthScreen() {
           <h1 className="text-2xl font-bold text-indigo-600">Milkar</h1>
           <p className="text-sm text-gray-500 mt-1">Volunteer event task manager</p>
         </div>
+
+        {mode !== 'confirm' && (
+          <>
+            <button
+              type="button"
+              onClick={() => signInWithRedirect({ provider: 'Google' }).catch((e) => toast.error(e.message || 'Google sign-in failed'))}
+              className="w-full flex items-center justify-center gap-3 border border-gray-200 rounded-xl py-3 text-sm font-medium text-gray-700 hover:bg-gray-50 mb-4"
+            >
+              <svg width="18" height="18" viewBox="0 0 48 48">
+                <path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.1l6.7-6.7C35.8 2.4 30.3 0 24 0 14.7 0 6.8 5.4 2.9 13.3l7.8 6C12.4 13 17.8 9.5 24 9.5z"/>
+                <path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v8.5h12.7c-.6 3-2.3 5.5-4.8 7.2l7.5 5.8c4.4-4 6.1-10 6.1-17z"/>
+                <path fill="#FBBC05" d="M10.7 28.7A14.6 14.6 0 0 1 9.5 24c0-1.6.3-3.2.7-4.7l-7.8-6A23.9 23.9 0 0 0 0 24c0 3.9.9 7.5 2.9 10.7l7.8-6z"/>
+                <path fill="#34A853" d="M24 48c6.3 0 11.6-2.1 15.5-5.6l-7.5-5.8c-2.1 1.4-4.8 2.3-8 2.3-6.2 0-11.5-4.2-13.3-9.9l-7.8 6C6.8 42.6 14.7 48 24 48z"/>
+              </svg>
+              Continue with Google
+            </button>
+            <div className="relative mb-4">
+              <div className="absolute inset-0 flex items-center"><div className="w-full border-t border-gray-200" /></div>
+              <span className="relative block text-center bg-white w-8 mx-auto text-xs text-gray-400">or</span>
+            </div>
+          </>
+        )}
 
         {mode === 'confirm' && (
           <form onSubmit={handleConfirm} className="space-y-4">

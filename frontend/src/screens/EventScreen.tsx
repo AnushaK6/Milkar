@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Plus, Filter, Bell, Settings, Share2 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
+import { useLanguage } from '../contexts/LanguageContext';
 import type { Event, Task, Member, Notification } from '../lib/types';
 import { TaskCard } from '../components/TaskCard';
 import { TaskCreationModal } from '../components/TaskCreationModal';
@@ -18,6 +19,7 @@ export function EventScreen() {
   const { eventId } = useParams<{ eventId: string }>();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { displayField, toggleLanguage, showingEnglish } = useLanguage();
   const [activeTab, setActiveTab] = useState<Tab>('needs_people');
   const [showCreate, setShowCreate] = useState(false);
   const [filterPriority, setFilterPriority] = useState<string>('all');
@@ -126,11 +128,10 @@ export function EventScreen() {
           </div>
           <button onClick={() => setShowNotifications(true)} className="relative p-2 bg-indigo-500 rounded-full">
             <Bell size={16} />
-            {unreadHere > 0 && (
-              <span className="absolute -top-1 -right-1 bg-red-500 text-white text-xs rounded-full px-1.5 min-w-[18px]">
-                {unreadHere > 9 ? '9+' : unreadHere}
-              </span>
-            )}
+            {unreadHere > 0 && <span className="absolute -top-1 -right-1 bg-red-500 text-white text-xs rounded-full px-1.5 min-w-[18px]">{unreadHere > 9 ? '9+' : unreadHere}</span>}
+          </button>
+          <button onClick={toggleLanguage} className={`text-xs font-bold px-2 py-1 rounded-full ${showingEnglish ? 'bg-white text-indigo-600' : 'bg-indigo-500 text-white'}`} title="Toggle language">
+            {showingEnglish ? 'EN' : (user?.preferredLanguage || 'EN').toUpperCase().slice(0,2)}
           </button>
           {event && (
             <button onClick={() => setShowInvite(true)} className="p-2 bg-indigo-500 rounded-full" title="Invite / share">
@@ -218,6 +219,7 @@ export function EventScreen() {
                     memberMap={memberMap}
                     onUpdate={refetchTasks}
                     onClick={() => navigate(`/tasks/${task.taskId}`)}
+                    displayTitle={displayField(task, 'title')}
                   />
                 ))}
               </div>
@@ -249,6 +251,7 @@ export function EventScreen() {
                         memberMap={memberMap}
                         onUpdate={refetchTasks}
                         onClick={() => navigate(`/tasks/${task.taskId}`)}
+                    displayTitle={displayField(task, 'title')}
                       />
                     </div>
                   ))}
@@ -272,6 +275,7 @@ export function EventScreen() {
                 memberMap={memberMap}
                 onUpdate={refetchTasks}
                 onClick={() => navigate(`/tasks/${task.taskId}`)}
+                    displayTitle={displayField(task, 'title')}
               />
             ))
           )}

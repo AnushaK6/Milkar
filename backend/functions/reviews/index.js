@@ -9,109 +9,107 @@ exports.handler = async (event) => {
   const taskId = params.taskId;
   if (!taskId) return err('taskId required');
 
+  const method = event.requestContext.http.method;
+  const path = event.requestContext.http.path;
+
   const taskRes = await db.get(process.env.TASKS_TABLE, { taskId });
   if (!taskRes.Item) return err('Task not found', 404);
   const task = taskRes.Item;
   const eventId = task.eventId;
 
-  if (task.status !== 'done') return err('Task is not marked done yet');
-  if (task.createdBy !== userId) {
-    // Allow admins/creator of event to review
+  // Helper: check reviewer permission
+  const checkReviewer = async () => {
+    if (task.createdBy === userId) return;
     const member = await db.get(process.env.MEMBERS_TABLE, { eventId, userId });
-    const role = member.Item?.role;
-    if (!['creator', 'admin'].includes(role)) return err('Only the task poster or admins can review', 403);
-  }
-
-  const body = JSON.parse(event.body || '{}');
-  const { verdict, reason } = body; // 'approved' | 'needs_fixing'
-  if (!['approved', 'needs_fixing'].includes(verdict)) return err('verdict must be approved or needs_fixing');
-
-  if (verdict === 'approved') {
-    await db.update(process.env.TASKS_TABLE, { taskId },
-      'SET #status = :s, reviewedBy = :rb, reviewedAt = :ra, kudos = :k',
-      {
-        ':s': 'approved',
-        ':rb': userId,
-        ':ra': new Date().toISOString(),
-        ':k': true,
-      },
-      { '#status': 'status' }
-    );
-
-    // Give kudos to everyone on the task
-    for (const claimerId of task.claimedBy || []) {
-      await storeNotification(claimerId, eventId, 'TASK_APPROVED',
-        `"${task.title}" was approved! You earned kudos 🎉`, { taskId });
-
-      // Increment kudosCount on user record
-      await db.update(process.env.USERS_TABLE, { userId: claimerId },
-        'SET kudosCount = if_not_exists(kudosCount, :zero) + :one',
-        { ':zero': 0, ':one': 1 },
-        {}
-      );
-    }
-
-    return ok({ message: 'Task approved with kudos!' });
-  }
-
-  // needs_fixing — create a follow-up task
-  const followUpId = uuidv4();
-  const languages = await getEventLanguages(eventId);
-  const followUpTitle = `Follow-up: ${task.title}`;
-  const followUpDescription = reason || 'Please check and redo this task.';
-  const translations = await translateForLanguages(
-    { title: followUpTitle, description: followUpDescription },
-    languages
-  );
-
-  const ev = await db.get(process.env.EVENTS_TABLE, { eventId });
-  const eventEndDate = ev.Item?.date;
-  const ttl = eventEndDate
-    ? Math.floor(new Date(eventEndDate).getTime() / 1000) + 180 * 24 * 3600
-    : Math.floor(Date.now() / 1000) + 365 * 24 * 3600;
-
-  const followUp = {
-    taskId: followUpId,
-    eventId,
-    title: followUpTitle,
-    description: followUpDescription,
-    priority: task.priority,
-    deadline: task.deadline,
-    location: task.location,
-    peopleNeeded: task.peopleNeeded,
-    proofType: task.proofType,
-    status: 'open',
-    claimedCount: 0,
-    claimedBy: [],
-    createdBy: userId,
-    parentTaskId: taskId,
-    isFollowUp: true,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-    translations,
-    editHistory: [],
-    ttl,
+    if (!['creator', 'admin'].includes(member.Item?.role)) throw { code: 403, msg: 'Only the task poster or admins can review' };
   };
 
-  await db.put(process.env.TASKS_TABLE, followUp);
+  try {
+    // POST /tasks/:taskId/review — approve or needs_fixing with editable follow-up details
+    if (method === 'POST') {
+      if (task.status !== 'done') return err('Task is not marked done yet');
+      await checkReviewer();
 
-  await db.update(process.env.TASKS_TABLE, { taskId },
-    'SET #status = :s, reviewedBy = :rb, reviewedAt = :ra, followUpTaskId = :fu, reviewReason = :rr',
-    {
-      ':s': 'needs_fixing',
-      ':rb': userId,
-      ':ra': new Date().toISOString(),
-      ':fu': followUpId,
-      ':rr': reason || '',
-    },
-    { '#status': 'status' }
-  );
+      const body = JSON.parse(event.body || '{}');
+      const {
+        verdict,
+        reason,
+        followUpTitle,
+        followUpDescription,
+        followUpDeadline,
+        followUpPeopleNeeded,
+        followUpPriority,
+      } = body;
 
-  // Notify all claimers
-  for (const claimerId of task.claimedBy || []) {
-    await storeNotification(claimerId, eventId, 'NEEDS_FIXING',
-      `"${task.title}" needs fixing: ${reason || 'please check'}`, { taskId, followUpTaskId: followUpId });
+      if (!['approved', 'needs_fixing'].includes(verdict))
+        return err('verdict must be approved or needs_fixing');
+
+      if (verdict === 'approved') {
+        await db.update(process.env.TASKS_TABLE, { taskId },
+          'SET #status = :s, reviewedBy = :rb, reviewedAt = :ra, kudos = :k',
+          { ':s': 'approved', ':rb': userId, ':ra': new Date().toISOString(), ':k': true },
+          { '#status': 'status' }
+        );
+        for (const claimerId of task.claimedBy || []) {
+          await storeNotification(claimerId, eventId, 'TASK_APPROVED',
+            `"${task.title}" was approved! You earned kudos 🎉`, { taskId });
+          await db.update(process.env.USERS_TABLE, { userId: claimerId },
+            'SET kudosCount = if_not_exists(kudosCount, :zero) + :one',
+            { ':zero': 0, ':one': 1 }, {}
+          );
+        }
+        return ok({ message: 'Task approved with kudos!' });
+      }
+
+      // needs_fixing — create follow-up with poster-edited details
+      const fuId = uuidv4();
+      const fuTitle = followUpTitle || `Follow-up: ${task.title}`;
+      const fuDesc  = followUpDescription || reason || 'Please check and redo this task.';
+      const fuDeadline = followUpDeadline || task.deadline;
+      const fuPeople = followUpPeopleNeeded || task.peopleNeeded;
+      const fuPriority = followUpPriority || task.priority;
+
+      const languages = await getEventLanguages(eventId);
+      const translations = await translateForLanguages({ title: fuTitle, description: fuDesc }, languages);
+
+      const ev = await db.get(process.env.EVENTS_TABLE, { eventId });
+      const ttl = ev.Item?.date
+        ? Math.floor(new Date(ev.Item.date).getTime() / 1000) + 180 * 24 * 3600
+        : Math.floor(Date.now() / 1000) + 365 * 24 * 3600;
+
+      await db.put(process.env.TASKS_TABLE, {
+        taskId: fuId, eventId,
+        title: fuTitle, description: fuDesc,
+        priority: fuPriority,
+        deadline: fuDeadline || null,
+        location: task.location,
+        peopleNeeded: fuPeople,
+        proofType: task.proofType,
+        status: 'open', claimedCount: 0, claimedBy: [],
+        createdBy: userId, parentTaskId: taskId, isFollowUp: true,
+        createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+        translations, editHistory: [], ttl,
+      });
+
+      await db.update(process.env.TASKS_TABLE, { taskId },
+        'SET #status = :s, reviewedBy = :rb, reviewedAt = :ra, followUpTaskId = :fu, reviewReason = :rr',
+        { ':s': 'needs_fixing', ':rb': userId, ':ra': new Date().toISOString(),
+          ':fu': fuId, ':rr': reason || '' },
+        { '#status': 'status' }
+      );
+
+      for (const claimerId of task.claimedBy || []) {
+        await storeNotification(claimerId, eventId, 'NEEDS_FIXING',
+          `"${task.title}" needs fixing: ${reason || 'please check'}`,
+          { taskId, followUpTaskId: fuId });
+      }
+      return ok({ message: 'Follow-up task created', followUpTaskId: fuId });
+    }
+
+    return err('Not found', 404);
+  } catch (e) {
+    if (e && e.code === 403) return err(e.msg, 403);
+    console.error(e);
+    return err('Internal server error', 500);
   }
-
-  return ok({ message: 'Follow-up task created', followUpTaskId: followUpId });
 };

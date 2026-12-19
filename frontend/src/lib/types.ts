@@ -79,6 +79,7 @@ export interface Comment {
   createdAt: string;
   editedAt?: string;
   editedBy?: string;
+  attachments?: Array<{ fileUrl: string; fileName?: string; kind: string }>;
 }
 
 export interface Notification {
@@ -93,6 +94,7 @@ export interface Notification {
   metadata?: Record<string, unknown>;
   pinned?: boolean;
   userName?: string;
+  attachments?: Array<{ fileUrl: string; fileName?: string; kind: string }>;
 }
 
 export interface Expense {

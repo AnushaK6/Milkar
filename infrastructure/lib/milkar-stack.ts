@@ -52,10 +52,47 @@ export class MilkarStack extends cdk.Stack {
       authFlows: {
         userPassword: true,
         userSrp: true,
-        adminUserPassword: true, // enables ADMIN_NO_SRP_AUTH for server-side/testing calls
+        adminUserPassword: true,
       },
       preventUserExistenceErrors: true,
+      oAuth: {
+        flows: { authorizationCodeGrant: true },
+        scopes: [cognito.OAuthScope.EMAIL, cognito.OAuthScope.OPENID, cognito.OAuthScope.PROFILE],
+        callbackUrls: [
+          'http://localhost:5173',
+          'http://localhost:4173',
+          'https://main.d4dnlouhizx2x.amplifyapp.com',
+        ],
+        logoutUrls: [
+          'http://localhost:5173',
+          'http://localhost:4173',
+          'https://main.d4dnlouhizx2x.amplifyapp.com',
+        ],
+      },
     });
+
+    // Cognito hosted-UI domain — required for OAuth / Google sign-in redirect
+    userPool.addDomain('MilkarDomain', {
+      cognitoDomain: { domainPrefix: 'milkar-auth' },
+    });
+
+    // Google IdP — only created when credentials are supplied via CDK context:
+    // npx cdk deploy --context googleClientId=... --context googleClientSecret=...
+    const googleClientId = this.node.tryGetContext('googleClientId') as string | undefined;
+    const googleClientSecret = this.node.tryGetContext('googleClientSecret') as string | undefined;
+    if (googleClientId && googleClientSecret) {
+      const googleProvider = new cognito.UserPoolIdentityProviderGoogle(this, 'GoogleProvider', {
+        userPool,
+        clientId: googleClientId,
+        clientSecret: googleClientSecret,
+        scopes: ['email', 'profile', 'openid'],
+        attributeMapping: {
+          email: cognito.ProviderAttribute.GOOGLE_EMAIL,
+          fullname: cognito.ProviderAttribute.GOOGLE_NAME,
+        },
+      });
+      userPoolClient.node.addDependency(googleProvider);
+    }
 
     // ─── DynamoDB Tables ────────────────────────────────────────────────
     const usersTable = new dynamodb.Table(this, 'UsersTable', {

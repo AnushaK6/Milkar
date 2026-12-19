@@ -13,9 +13,10 @@ interface Props {
   memberMap: Record<string, Member>;
   onUpdate: () => void;
   onClick: () => void;
+  displayTitle?: string;
 }
 
-export function TaskCard({ task, currentUserId, memberMap, onUpdate, onClick }: Props) {
+export function TaskCard({ task, currentUserId, memberMap, onUpdate, onClick, displayTitle }: Props) {
   const isMine = task.claimedBy?.includes(currentUserId);
   const isLate = task.deadline && isPast(new Date(task.deadline)) && task.status !== 'done' && task.status !== 'approved';
   const spotsLeft = task.peopleNeeded - (task.claimedCount || 0);
@@ -44,7 +45,7 @@ export function TaskCard({ task, currentUserId, memberMap, onUpdate, onClick }: 
             {task.isFollowUp && <span className="text-xs bg-orange-100 text-orange-600 px-1.5 py-0.5 rounded-full">Follow-up</span>}
             {isLate && <span className="text-xs bg-red-100 text-red-600 px-1.5 py-0.5 rounded-full flex items-center gap-1"><AlertTriangle size={10} /> Late</span>}
           </div>
-          <h3 className="font-semibold text-gray-900 leading-tight">{task.displayTitle || task.title}</h3>
+          <h3 className="font-semibold text-gray-900 leading-tight">{displayTitle || task.displayTitle || task.title}</h3>
         </div>
         {/* Spots indicator */}
         <div className="text-right flex-shrink-0">
