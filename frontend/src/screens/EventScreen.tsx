@@ -60,8 +60,16 @@ export function EventScreen() {
 
   const needsPeopleTasks = filteredTasks
     .filter((t) => t.status === 'open' || t.status === 'help_requested' ||
+      t.status === 'escalated' ||
       (t.status === 'claimed' && t.claimedCount < t.peopleNeeded))
     .sort((a, b) => {
+      // Late tasks float to the very top of Needs People, then priority, then deadline
+      const late = (t: Task) =>
+        t.deadline && new Date(t.deadline).getTime() < Date.now() &&
+        !['done', 'approved'].includes(t.status);
+      const la = late(a) ? 0 : 1;
+      const lb = late(b) ? 0 : 1;
+      if (la !== lb) return la - lb;
       const priorityOrder = { high: 0, medium: 1, low: 2 };
       if (priorityOrder[a.priority] !== priorityOrder[b.priority])
         return priorityOrder[a.priority] - priorityOrder[b.priority];
@@ -73,7 +81,9 @@ export function EventScreen() {
     (t.status === 'claimed' || t.status === 'help_requested') && t.claimedCount >= t.peopleNeeded
   );
 
-  const doneTasks = filteredTasks.filter((t) => t.status === 'done' || t.status === 'approved');
+  const doneTasks = filteredTasks.filter((t) =>
+    t.status === 'done' || t.status === 'approved' || t.status === 'needs_fixing'
+  );
 
   const mineTasks = filteredTasks.filter(
     (t) => t.claimedBy?.includes(myUserId || '') || t.createdBy === myUserId
@@ -294,7 +304,9 @@ export function EventScreen() {
           onSaved={() => { setShowEditEvent(false); refetchEvent(); }}
         />
       )}
-      {showInvite && event && <InviteModal event={event} onClose={() => setShowInvite(false)} />}
+      {showInvite && event && (
+        <InviteModal event={event} onClose={() => setShowInvite(false)} onMembersChanged={refetchEvent} />
+      )}
 
       <BottomNav eventId={eventId!} active="tasks" />
     </div>

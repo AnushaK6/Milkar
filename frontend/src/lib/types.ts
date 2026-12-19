@@ -77,6 +77,8 @@ export interface Comment {
   userName: string;
   text: string;
   createdAt: string;
+  editedAt?: string;
+  editedBy?: string;
 }
 
 export interface Notification {

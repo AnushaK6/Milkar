@@ -209,26 +209,79 @@ exports.handler = async (event) => {
         if (alreadyMembers.has(email)) continue;
         if (knownEmails.has(email)) {
           const target = (usersScan.Items || []).find((u) => (u.email || '').toLowerCase() === email);
-          await db.put(process.env.MEMBERS_TABLE, {
-            eventId, userId: target.userId, email,
-            role: ROLES.MEMBER, status: 'approved',
-            invitedAt: new Date().toISOString(),
-          });
+          // Never overwrite an existing membership — auto-add must not
+          // downgrade a creator/admin to member, and pending members are
+          // only promoted to approved.
+          const existingMember = await db.get(process.env.MEMBERS_TABLE, { eventId, userId: target.userId });
+          if (!existingMember.Item) {
+            await db.put(process.env.MEMBERS_TABLE, {
+              eventId, userId: target.userId, email,
+              role: ROLES.MEMBER, status: 'approved',
+              invitedAt: new Date().toISOString(),
+            });
+            added += 1;
+          } else if (existingMember.Item.status !== 'approved') {
+            await db.update(process.env.MEMBERS_TABLE, { eventId, userId: target.userId },
+              'SET #status = :s, invitedAt = :i',
+              { ':s': 'approved', ':i': new Date().toISOString() },
+              { '#status': 'status' }
+            );
+            added += 1;
+          }
           await storeNotification(target.userId, eventId, 'INVITED_ADDED',
             `You were invited to "${ev.Item.name}" — you're in!`, { eventId });
-          added += 1;
         }
       }
 
-      // Email invite for everyone else (SES sandbox may swallow unverified recipients — the code/link is always returned to share too)
+      // Email invite for everyone else — record per-address delivery so the UI
+      // can show exactly which invites went out and which bounced (sandbox etc.)
+      const delivery = [];
       const joinInfo = `Join "${ev.Item.name}" with invite code ${ev.Item.inviteCode}`;
       for (const email of emails.filter((e) => !knownEmails.has(e))) {
-        await sendEmail(email, `You're invited: ${ev.Item.name}`,
+        const res = await sendEmail(email, `You're invited: ${ev.Item.name}`,
           `<p>You've been invited to help with <strong>${ev.Item.name}</strong> on Milkar.</p>
            <p>Sign up, open the app, choose “Join Event” and enter code <strong>${ev.Item.inviteCode}</strong>.</p>`);
+        delivery.push({ email, delivered: res.delivered, reason: res.reason || null });
       }
 
-      return ok({ invitedEmails: merged, addedImmediately: added, message: `${emails.length} invite(s) recorded` }, 201);
+      return ok({
+        invitedEmails: merged,
+        addedImmediately: added,
+        delivery,
+        message: `${emails.length} invite(s) recorded`,
+      }, 201);
+    }
+
+    // DELETE /events/:eventId/invite — revoke an email invite (removes the
+    // pending invite and any member row created by that invite)
+    if (method === 'DELETE' && inviteMatch) {
+      await assertRole(eventId, userId, ROLES.CREATOR, ROLES.ADMIN);
+      const body = JSON.parse(event.body || '{}');
+      const email = String(body.email || '').trim().toLowerCase();
+      if (!EMAIL_RE.test(email)) return err('A valid email is required');
+
+      const ev = await db.get(process.env.EVENTS_TABLE, { eventId });
+      if (!ev.Item) return err('Event not found', 404);
+
+      const remaining = (ev.Item.invitedEmails || []).filter((e) => String(e).toLowerCase() !== email);
+      await db.update(process.env.EVENTS_TABLE, { eventId },
+        'SET invitedEmails = :i',
+        { ':i': remaining }, {}
+      );
+
+      // Drop a member row that this invite auto-created (not one they joined with)
+      const members = await db.query({
+        TableName: process.env.MEMBERS_TABLE,
+        KeyConditionExpression: 'eventId = :eid',
+        ExpressionAttributeValues: { ':eid': eventId },
+      });
+      for (const m of members.Items || []) {
+        if ((m.email || '').toLowerCase() === email && m.invitedAt && m.role === ROLES.MEMBER) {
+          await db.delete(process.env.MEMBERS_TABLE, { eventId, userId: m.userId });
+        }
+      }
+
+      return ok({ invitedEmails: remaining, revoked: email, message: 'Invite revoked' });
     }
 
     // POST /events/:eventId/join — invite-code join; pre-invited emails are auto-approved

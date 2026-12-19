@@ -10,6 +10,7 @@ import { StatusBadge } from '../components/StatusBadge';
 import toast from 'react-hot-toast';
 import { formatDistanceToNow, format } from 'date-fns';
 import { uploadAttachment, processMedia } from '../lib/uploads';
+import { toLocalInputValue, fromLocalInputValue } from '../lib/datetime';
 
 export function TaskDetailScreen() {
   const { taskId } = useParams<{ taskId: string }>();
@@ -26,6 +27,8 @@ export function TaskDetailScreen() {
   const [expenseReason, setExpenseReason] = useState('');
   const [showHistory, setShowHistory] = useState(false);
   const [showEdit, setShowEdit] = useState(false);
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
+  const [editText, setEditText] = useState('');
   const [uploadingKind, setUploadingKind] = useState<string | null>(null);
   const [proofPhoto, setProofPhoto] = useState<{ url: string; key: string } | null>(null);
   const [proofFileUrl, setProofFileUrl] = useState<string | null>(null);
@@ -73,7 +76,7 @@ export function TaskDetailScreen() {
     setETitle(t.title);
     setEDescription(t.description || '');
     setEPriority(t.priority);
-    setEDeadline(t.deadline ? new Date(t.deadline).toISOString().slice(0, 16) : '');
+    setEDeadline(toLocalInputValue(t.deadline));
     setELocation(t.location || '');
     setEPeople(t.peopleNeeded);
     setEProofType(t.proofType);
@@ -107,7 +110,7 @@ export function TaskDetailScreen() {
       title: eTitle,
       description: eDescription,
       priority: ePriority,
-      deadline: eDeadline ? new Date(eDeadline).toISOString() : undefined,
+      deadline: eDeadline ? fromLocalInputValue(eDeadline) : undefined,
       location: eLocation,
       peopleNeeded: ePeople,
       proofType: eProofType,
@@ -170,6 +173,19 @@ export function TaskDetailScreen() {
   const commentMutation = useMutation({
     mutationFn: () => api.post(`/tasks/${taskId}/comments`, { text: comment }),
     onSuccess: () => { setComment(''); refetchComments(); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const commentEditMutation = useMutation({
+    mutationFn: ({ commentId, text }: { commentId: string; text: string }) =>
+      api.put(`/tasks/${taskId}/comments/${commentId}`, { text }),
+    onSuccess: () => { setEditingCommentId(null); setEditText(''); refetchComments(); toast.success('Comment updated'); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const commentDeleteMutation = useMutation({
+    mutationFn: (commentId: string) => api.delete(`/tasks/${taskId}/comments/${commentId}`),
+    onSuccess: () => { refetchComments(); toast.success('Comment deleted'); },
     onError: (e: Error) => toast.error(e.message),
   });
 
@@ -494,17 +510,70 @@ export function TaskDetailScreen() {
             <MessageCircle size={16} /> Comments ({comments.length})
           </h3>
           <div className="space-y-3 mb-4">
-            {comments.map((c) => (
-              <div key={c.commentId} className="flex gap-2">
-                <div className="w-7 h-7 bg-indigo-100 rounded-full flex items-center justify-center text-xs font-medium text-indigo-600 flex-shrink-0">
-                  {c.userName?.[0] || '?'}
+            {comments.map((c) => {
+              const mine = c.userId === myId;
+              const canModerate = mine || isApprover;
+              const editing = editingCommentId === c.commentId;
+              return (
+                <div key={c.commentId} className="flex gap-2">
+                  <div className="w-7 h-7 bg-indigo-100 rounded-full flex items-center justify-center text-xs font-medium text-indigo-600 flex-shrink-0">
+                    {c.userName?.[0] || '?'}
+                  </div>
+                  <div className="flex-1">
+                    <p className="text-xs font-medium text-gray-700">
+                      {c.userName} <span className="text-gray-400 font-normal">· {formatDistanceToNow(new Date(c.createdAt), { addSuffix: true })}</span>
+                      {c.editedAt && <span className="text-gray-400 font-normal"> · edited</span>}
+                    </p>
+                    {editing ? (
+                      <div className="mt-1 space-y-2">
+                        <textarea
+                          className="input resize-none h-16"
+                          value={editText}
+                          onChange={(e) => setEditText(e.target.value)}
+                        />
+                        <div className="flex gap-2">
+                          <button
+                            onClick={() => commentEditMutation.mutate({ commentId: c.commentId, text: editText })}
+                            disabled={commentEditMutation.isPending || !editText.trim()}
+                            className="bg-indigo-600 text-white text-xs px-3 py-1.5 rounded-lg"
+                          >
+                            Save
+                          </button>
+                          <button
+                            onClick={() => { setEditingCommentId(null); setEditText(''); }}
+                            className="border border-gray-200 text-gray-600 text-xs px-3 py-1.5 rounded-lg"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <p className="text-sm text-gray-700 mt-0.5">{c.text}</p>
+                        {canModerate && (
+                          <div className="flex gap-3 mt-1">
+                            {mine && (
+                              <button
+                                onClick={() => { setEditingCommentId(c.commentId); setEditText(c.text); }}
+                                className="text-xs text-indigo-600"
+                              >
+                                Edit
+                              </button>
+                            )}
+                            <button
+                              onClick={() => commentDeleteMutation.mutate(c.commentId)}
+                              className="text-xs text-red-500"
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
                 </div>
-                <div>
-                  <p className="text-xs font-medium text-gray-700">{c.userName} <span className="text-gray-400 font-normal">· {formatDistanceToNow(new Date(c.createdAt), { addSuffix: true })}</span></p>
-                  <p className="text-sm text-gray-700 mt-0.5">{c.text}</p>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
           <div className="flex gap-2">
             <input

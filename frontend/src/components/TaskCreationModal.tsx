@@ -6,6 +6,7 @@ import { api } from '../lib/api';
 import toast from 'react-hot-toast';
 import type { AISuggestion, Priority, ProofType } from '../lib/types';
 import { uploadAttachment, transcribeLanguageCode } from '../lib/uploads';
+import { toLocalInputValue, fromLocalInputValue } from '../lib/datetime';
 
 interface Props {
   eventId: string;
@@ -14,6 +15,16 @@ interface Props {
 }
 
 type Mode = 'choice' | 'text' | 'voice' | 'confirm';
+
+interface SpeechRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  start: () => void;
+  onresult: ((e: { results: ArrayLike<{ 0: { transcript: string } }> }) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+}
 
 export function TaskCreationModal({ eventId, onClose, onCreated }: Props) {
   const { user } = useAuth();
@@ -34,20 +45,52 @@ export function TaskCreationModal({ eventId, onClose, onCreated }: Props) {
 
   const mediaRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  const browserRecRef = useRef<SpeechRecognitionLike | null>(null);
 
-  // ── Voice → S3 → Transcribe → AI parse ──────────────────────────────────
+  // ── Voice → S3 → AWS Transcribe → AI parse ──────────────────────────────
+  // Falls back to the browser's built-in speech recognition when Transcribe is
+  // unavailable (the project's Free-plan SCP denies transcribe:* until the
+  // account plan changes), so voice task creation still works in a demo.
+  const feedToAi = (text: string) => {
+    setRawText(text);
+    aiSuggestMutation.mutate(text);
+  };
+
+  const transcribeViaBrowser = () => {
+    const W = window as unknown as {
+      SpeechRecognition?: new () => SpeechRecognitionLike;
+      webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+    };
+    const Ctor = W.SpeechRecognition || W.webkitSpeechRecognition;
+    if (!Ctor) {
+      toast.error('Voice transcription unavailable in this browser — please type the task');
+      setMode('text');
+      return;
+    }
+    const rec = new Ctor();
+    rec.lang = { hi: 'hi-IN' }[user?.preferredLanguage || ''] || 'en-IN';
+    rec.interimResults = false;
+    rec.continuous = false;
+    rec.onresult = (e) => {
+      const said = Array.from(e.results as ArrayLike<{ 0: { transcript: string } }>)
+        .map((r) => r[0].transcript).join(' ');
+      if (said) feedToAi(said);
+    };
+    rec.onerror = () => { toast.error('Browser speech recognition failed — switch to text'); setMode('text'); };
+    rec.onend = () => setRecording(false);
+    try { rec.start(); setRecording(true); } catch { setMode('text'); }
+    browserRecRef.current = rec;
+  };
+
   const transcribeRecording = async (blob: Blob) => {
     setTranscribing(true);
     try {
-      const uploaded = await uploadAttachment(
-        blob, `note-${Date.now()}.webm`, 'voice', eventId,
-      );
+      const uploaded = await uploadAttachment(blob, `note-${Date.now()}.webm`, 'voice', eventId);
       const started = await api.post<{ jobName: string }>('/voice/transcribe', {
         audioUrl: uploaded.s3Uri,
         languageCode: transcribeLanguageCode(user?.preferredLanguage),
       });
 
-      // Poll Transcribe (typical short clips finish in ~10–30s)
       let transcript = '';
       for (let i = 0; i < 40; i++) {
         await new Promise((r) => setTimeout(r, 3000));
@@ -55,15 +98,15 @@ export function TaskCreationModal({ eventId, onClose, onCreated }: Props) {
           `/voice/transcribe/${encodeURIComponent(started.jobName)}`,
         );
         if (res.status === 'COMPLETED') { transcript = res.transcript || ''; break; }
-        if (res.status === 'FAILED') throw new Error('Transcription failed');
+        if (res.status === 'FAILED') throw new Error('AWS transcription failed');
       }
-      if (!transcript) throw new Error('Transcription timed out — please type the task instead');
-
-      setRawText(transcript);
-      aiSuggestMutation.mutate(transcript);
+      if (!transcript) throw new Error('AWS transcription timed out');
+      feedToAi(transcript);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Voice processing failed');
-      setMode('text');
+      const msg = e instanceof Error ? e.message : '';
+      toast('AWS Transcribe unavailable — using on-device speech recognition.', { icon: '🎙️' });
+      console.warn('Transcribe path failed; falling back to browser speech:', msg);
+      transcribeViaBrowser();
     } finally {
       setTranscribing(false);
     }
@@ -89,6 +132,11 @@ export function TaskCreationModal({ eventId, onClose, onCreated }: Props) {
   };
 
   const stopRecording = () => {
+    if (browserRecRef.current) {
+      try { browserRecRef.current.onresult = null; browserRecRef.current.onend = null; } catch { /* noop */ }
+      setRecording(false);
+      return;
+    }
     mediaRef.current?.stop();
     setRecording(false);
   };
@@ -101,7 +149,7 @@ export function TaskCreationModal({ eventId, onClose, onCreated }: Props) {
       setTitle(s.title || '');
       setDescription(s.description || '');
       setPriority(s.priority || 'medium');
-      setDeadline(s.deadline ? new Date(s.deadline).toISOString().slice(0, 16) : '');
+      setDeadline(s.deadline ? toLocalInputValue(s.deadline) : '');
       setLocation(s.location || '');
       setPeopleNeeded(s.peopleNeeded || 1);
       setProofType(s.proofType || 'none');
@@ -116,7 +164,7 @@ export function TaskCreationModal({ eventId, onClose, onCreated }: Props) {
   const createMutation = useMutation({
     mutationFn: () => api.post(`/events/${eventId}/tasks`, {
       title, description, priority,
-      deadline: deadline ? new Date(deadline).toISOString() : undefined,
+      deadline: deadline ? fromLocalInputValue(deadline) : undefined,
       location, peopleNeeded, proofType,
     }),
     onSuccess: () => { toast.success('Task created!'); onCreated(); },

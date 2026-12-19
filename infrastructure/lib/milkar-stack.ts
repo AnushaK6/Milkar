@@ -156,6 +156,19 @@ export class MilkarStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.RETAIN,
     });
 
+    // Let Amazon Transcribe read voice uploads and write transcripts back into
+    // the same bucket — without this service-principal policy, transcription jobs
+    // start but fail on S3 access.
+    mediaBucket.addToResourcePolicy(new iam.PolicyStatement({
+      sid: 'TranscribeServiceAccess',
+      principals: [new iam.ServicePrincipal('transcribe.amazonaws.com')],
+      actions: ['s3:GetObject', 's3:PutObject'],
+      resources: [`${mediaBucket.bucketArn}/*`],
+      conditions: {
+        StringEquals: { 'aws:SourceAccount': this.account },
+      },
+    }));
+
     // ─── SNS Topic ──────────────────────────────────────────────────────
     const notificationsTopic = new sns.Topic(this, 'NotificationsTopic', {
       topicName: 'milkar-notifications',
@@ -487,6 +500,7 @@ export class MilkarStack extends cdk.Stack {
     addRoute(apigwv2.HttpMethod.POST,   '/events/{eventId}/end',                           eventsFn);
     addRoute(apigwv2.HttpMethod.POST,   '/events/{eventId}/join',                          eventsFn);
     addRoute(apigwv2.HttpMethod.POST,   '/events/{eventId}/invite',                        eventsFn);
+    addRoute(apigwv2.HttpMethod.DELETE, '/events/{eventId}/invite',                        eventsFn);
     addRoute(apigwv2.HttpMethod.GET,    '/events/join/{inviteCode}',                       eventsFn);
     addRoute(apigwv2.HttpMethod.GET,    '/events/{eventId}/members',                       eventsFn);
     addRoute(apigwv2.HttpMethod.POST,   '/events/{eventId}/members/{userId}/approve',      eventsFn);
@@ -506,6 +520,8 @@ export class MilkarStack extends cdk.Stack {
     addRoute(apigwv2.HttpMethod.POST,   '/tasks/{taskId}/done',       tasksFn);
     addRoute(apigwv2.HttpMethod.POST,   '/tasks/{taskId}/comments',   tasksFn);
     addRoute(apigwv2.HttpMethod.GET,    '/tasks/{taskId}/comments',   tasksFn);
+    addRoute(apigwv2.HttpMethod.PUT,    '/tasks/{taskId}/comments/{commentId}', tasksFn);
+    addRoute(apigwv2.HttpMethod.DELETE, '/tasks/{taskId}/comments/{commentId}', tasksFn);
 
     // Reviews
     addRoute(apigwv2.HttpMethod.POST,   '/tasks/{taskId}/review',     reviewsFn);
@@ -529,6 +545,7 @@ export class MilkarStack extends cdk.Stack {
     addRoute(apigwv2.HttpMethod.POST,   '/events/{eventId}/announcements',              notificationsFn);
     addRoute(apigwv2.HttpMethod.GET,    '/events/{eventId}/announcements',              notificationsFn);
     addRoute(apigwv2.HttpMethod.POST,   '/events/{eventId}/announcements/{updateId}/pin', notificationsFn);
+    addRoute(apigwv2.HttpMethod.PUT,    '/events/{eventId}/announcements/{updateId}', notificationsFn);
     addRoute(apigwv2.HttpMethod.DELETE, '/events/{eventId}/announcements/{updateId}',  notificationsFn);
 
     // Expenses

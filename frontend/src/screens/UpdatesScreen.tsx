@@ -1,6 +1,6 @@
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Bell, Pin, Trash2, ArrowLeft } from 'lucide-react';
+import { Bell, Pin, Trash2, ArrowLeft, Pencil } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import type { Notification, Event } from '../lib/types';
@@ -12,9 +12,11 @@ import { useState } from 'react';
 export function UpdatesScreen() {
   const { eventId } = useParams<{ eventId: string }>();
   const navigate = useNavigate();
-  const { } = useAuth();
+  const { user } = useAuth();
   const [tab, setTab] = useState<'notifications' | 'announcements'>('announcements');
   const [newAnnouncement, setNewAnnouncement] = useState('');
+  const [editingAnnId, setEditingAnnId] = useState<string | null>(null);
+  const [editText, setEditText] = useState('');
 
   const { data: event } = useQuery({
     queryKey: ['event', eventId],
@@ -51,6 +53,13 @@ export function UpdatesScreen() {
   const deleteMutation = useMutation({
     mutationFn: (updateId: string) => api.delete(`/events/${eventId}/announcements/${updateId}`),
     onSuccess: () => refetchAnn(),
+  });
+
+  const annEditMutation = useMutation({
+    mutationFn: ({ updateId, text }: { updateId: string; text: string }) =>
+      api.put(`/events/${eventId}/announcements/${updateId}`, { text }),
+    onSuccess: () => { setEditingAnnId(null); setEditText(''); refetchAnn(); toast.success('Announcement updated'); },
+    onError: (e: Error) => toast.error(e.message),
   });
 
   const isAdmin = event?.role === 'creator' || event?.role === 'admin';
@@ -102,7 +111,10 @@ export function UpdatesScreen() {
               </button>
             </div>
 
-            {announcements.map((ann) => (
+            {announcements.map((ann) => {
+              const mine = ann.userId === user?.userId;
+              const canModerate = isAdmin || mine;
+              return (
               <div key={ann.updateId} className={`bg-white rounded-xl p-4 ${ann.pinned ? 'border-l-4 border-indigo-500' : ''}`}>
                 <div className="flex items-start justify-between">
                   <div className="flex-1">
@@ -111,13 +123,42 @@ export function UpdatesScreen() {
                       <span className="text-sm font-medium text-gray-700">{ann.userName}</span>
                       <span className="text-xs text-gray-400">{formatDistanceToNow(new Date(ann.createdAt), { addSuffix: true })}</span>
                     </div>
-                    <p className="text-sm text-gray-800">{ann.text}</p>
+                    {editingAnnId === ann.updateId ? (
+                      <div className="space-y-2">
+                        <textarea
+                          className="input resize-none h-16"
+                          value={editText}
+                          onChange={(e) => setEditText(e.target.value)}
+                        />
+                        <div className="flex gap-2">
+                          <button
+                            onClick={() => annEditMutation.mutate({ updateId: ann.updateId, text: editText })}
+                            disabled={annEditMutation.isPending || !editText.trim()}
+                            className="bg-indigo-600 text-white text-xs px-3 py-1.5 rounded-lg"
+                          >
+                            Save
+                          </button>
+                          <button onClick={() => { setEditingAnnId(null); setEditText(''); }} className="border border-gray-200 text-gray-600 text-xs px-3 py-1.5 rounded-lg">
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-sm text-gray-800">{ann.text}</p>
+                    )}
                   </div>
-                  {isAdmin && (
+                  {canModerate && (
                     <div className="flex gap-1 ml-2">
-                      <button onClick={() => pinMutation.mutate(ann.updateId)} className="p-1.5 hover:bg-gray-100 rounded">
-                        <Pin size={14} className={ann.pinned ? 'text-indigo-500' : 'text-gray-400'} />
-                      </button>
+                      {mine && (
+                        <button onClick={() => { setEditingAnnId(ann.updateId); setEditText(ann.text || ''); }} className="p-1.5 hover:bg-gray-100 rounded">
+                          <Pencil size={14} className="text-gray-400" />
+                        </button>
+                      )}
+                      {isAdmin && (
+                        <button onClick={() => pinMutation.mutate(ann.updateId)} className="p-1.5 hover:bg-gray-100 rounded">
+                          <Pin size={14} className={ann.pinned ? 'text-indigo-500' : 'text-gray-400'} />
+                        </button>
+                      )}
                       <button onClick={() => deleteMutation.mutate(ann.updateId)} className="p-1.5 hover:bg-red-50 rounded">
                         <Trash2 size={14} className="text-red-400" />
                       </button>
@@ -125,7 +166,8 @@ export function UpdatesScreen() {
                   )}
                 </div>
               </div>
-            ))}
+              );
+            })}
 
             {announcements.length === 0 && (
               <div className="text-center py-8 text-gray-400">No announcements yet</div>

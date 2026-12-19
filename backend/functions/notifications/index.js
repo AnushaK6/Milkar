@@ -147,6 +147,27 @@ exports.handler = async (event) => {
     return ok(unique);
   }
 
+  // PUT /events/:eventId/announcements/:updateId — edit (author or admins)
+  const editMatch = path.match(/^\/events\/([^/]+)\/announcements\/([^/]+)$/);
+  if (method === 'PUT' && editMatch) {
+    const announcementEventId = editMatch[1];
+    const updateId = editMatch[2];
+    const member = await db.get(process.env.MEMBERS_TABLE, { eventId: announcementEventId, userId });
+    const isAdminRole = ['creator', 'admin'].includes(member.Item?.role);
+    const ann = await db.get(process.env.UPDATES_TABLE, { updateId });
+    if (!ann.Item) return err('Announcement not found', 404);
+    if (ann.Item.userId !== userId && !isAdminRole) return err('Forbidden', 403);
+
+    const body = JSON.parse(event.body || '{}');
+    if (!body.text) return err('text is required');
+    await db.update(process.env.UPDATES_TABLE, { updateId },
+      'SET #text = :t, editedAt = :e',
+      { ':t': body.text, ':e': new Date().toISOString() },
+      { '#text': 'text' }
+    );
+    return ok({ message: 'Announcement updated' });
+  }
+
   // POST /events/:eventId/announcements/:updateId/pin
   const pinMatch = path.match(/^\/events\/([^/]+)\/announcements\/([^/]+)\/pin$/);
   if (method === 'POST' && pinMatch) {

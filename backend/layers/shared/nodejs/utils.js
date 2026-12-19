@@ -18,13 +18,22 @@ let bedrockClients = null; // lazily created for the Translate→Bedrock fallbac
 // sites legitimately have none — drop them here instead of at each call site.
 const pruneEmpty = (obj) => (obj && Object.keys(obj).length ? obj : undefined);
 
+// Drop undefined-valued entries from UpdateExpression value maps — the DynamoDB
+// document client rejects `undefined` anywhere in a marshalled attribute map.
+const pruneValues = (obj) => {
+  if (!obj) return undefined;
+  const out = {};
+  for (const [k, v] of Object.entries(obj)) if (v !== undefined) out[k] = v;
+  return Object.keys(out).length ? out : undefined;
+};
+
 const db = {
   get: (TableName, Key) => ddb.send(new GetCommand({ TableName, Key })),
   put: (TableName, Item) => ddb.send(new PutCommand({ TableName, Item })),
   update: (TableName, Key, UpdateExpression, ExpressionAttributeValues, ExpressionAttributeNames, ConditionExpression) =>
     ddb.send(new UpdateCommand({
       TableName, Key, UpdateExpression,
-      ExpressionAttributeValues: pruneEmpty(ExpressionAttributeValues),
+      ExpressionAttributeValues: pruneValues(pruneEmpty(ExpressionAttributeValues)),
       ExpressionAttributeNames: pruneEmpty(ExpressionAttributeNames),
       ConditionExpression,
       ReturnValues: 'ALL_NEW'
@@ -135,7 +144,7 @@ const sendSNS = async (message, subject) => {
   }));
 };
 
-// ─── Send SES email ─────────────────────────────────────────────────────────
+    // ─── Send SES email; reports delivery instead of swallowing failures ────
 const sendEmail = async (toEmail, subject, body) => {
   try {
     await ses.send(new SendEmailCommand({
@@ -146,8 +155,10 @@ const sendEmail = async (toEmail, subject, body) => {
         Body: { Html: { Data: body }, Text: { Data: body.replace(/<[^>]+>/g, '') } },
       },
     }));
+    return { delivered: true };
   } catch (e) {
-    console.error('SES send failed:', e.message);
+    console.warn('SES send failed:', e.message);
+    return { delivered: false, reason: e.message };
   }
 };
 

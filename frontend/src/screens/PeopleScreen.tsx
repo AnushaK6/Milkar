@@ -171,7 +171,9 @@ export function PeopleScreen() {
 
       <BottomNav eventId={eventId!} active="people" />
 
-      {showInvite && event && <InviteModal event={event} onClose={() => setShowInvite(false)} />}
+      {showInvite && event && (
+        <InviteModal event={event} onClose={() => setShowInvite(false)} onMembersChanged={refetch} />
+      )}
     </div>
   );
 }

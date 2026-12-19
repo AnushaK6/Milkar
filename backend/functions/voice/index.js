@@ -30,15 +30,21 @@ exports.handler = async (event) => {
     const { audioUrl, languageCode } = body;
     if (!audioUrl) return err('audioUrl is required');
 
-    const jobName = `amazong-${userId}-${Date.now()}`;
-    await transcribe.send(new StartTranscriptionJobCommand({
-      TranscriptionJobName: jobName,
-      Media: { MediaFileUri: audioUrl },
-      MediaFormat: 'webm',
-      LanguageCode: languageCode || 'hi-IN',
-      OutputBucketName: BUCKET,
-      OutputKey: `transcripts/${jobName}.json`,
-    }));
+    const jobName = `milkar-${userId.slice(0, 8)}-${Date.now()}`;
+    try {
+      await transcribe.send(new StartTranscriptionJobCommand({
+        TranscriptionJobName: jobName,
+        Media: { MediaFileUri: audioUrl },
+        MediaFormat: 'webm',
+        LanguageCode: languageCode || 'en-IN',
+        OutputBucketName: BUCKET,
+        OutputKey: `transcripts/${jobName}.json`,
+      }));
+    } catch (e) {
+      // Surface the real Transcribe error so the UI toast explains the failure
+      console.error('StartTranscriptionJob failed:', e);
+      return err(`Transcription could not start: ${e.message || e.name}`, 500);
+    }
 
     return ok({ jobName, status: 'IN_PROGRESS' });
   }

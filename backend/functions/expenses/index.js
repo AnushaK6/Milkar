@@ -32,10 +32,21 @@ exports.handler = async (event) => {
       };
       await db.put(process.env.EXPENSES_TABLE, expense);
 
-      // Notify poster and admins
-      await storeNotification(task.Item.createdBy, task.Item.eventId, 'EXPENSE_REQUEST',
-        `₹${amount} requested for "${task.Item.title}": ${reason}`,
-        { expenseId, taskId });
+      // Notify poster and event admins
+      const notifyTargets = new Set([task.Item.createdBy]);
+      const members = await db.query({
+        TableName: process.env.MEMBERS_TABLE,
+        KeyConditionExpression: 'eventId = :eid',
+        ExpressionAttributeValues: { ':eid': task.Item.eventId },
+      });
+      for (const m of members.Items || []) {
+        if (['creator', 'admin'].includes(m.role) && m.status === 'approved') notifyTargets.add(m.userId);
+      }
+      for (const uid of notifyTargets) {
+        await storeNotification(uid, task.Item.eventId, 'EXPENSE_REQUEST',
+          `₹${amount} requested for "${task.Item.title}": ${reason}`,
+          { expenseId, taskId });
+      }
 
       return ok(expense, 201);
     }
@@ -68,6 +79,16 @@ exports.handler = async (event) => {
     }
 
     const expenseId = params.expenseId;
+
+    // GET /events/:eventId/expenses — event-level summary. This must run BEFORE
+    // the per-expense guard below: this path has no {expenseId}, so the guard
+    // would otherwise reject it with "expenseId required" and the Money tab
+    // would never load updates.
+    const eventExpMatchEarly = path.match(/^\/events\/([^/]+)\/expenses$/);
+    if (method === 'GET' && eventExpMatchEarly) {
+      return handleEventExpenses(eventExpMatchEarly[1], userId);
+    }
+
     if (!expenseId) return err('expenseId required');
 
     const expRes = await db.get(process.env.EXPENSES_TABLE, { expenseId });
@@ -86,7 +107,7 @@ exports.handler = async (event) => {
       const body = JSON.parse(event.body || '{}');
       const { verdict, approvedAmount, reason } = body; // 'approved' | 'approved_different' | 'declined'
 
-      const historyEntry = { action: verdict, by: userId, at: new Date().toISOString(), reason };
+      const historyEntry = { action: verdict, by: userId, at: new Date().toISOString(), reason: reason || '' };
       await db.update(process.env.EXPENSES_TABLE, { expenseId },
         'SET #status = :s, approvedAmount = :aa, approvalReason = :ar, approvedBy = :ab, approvedAt = :aat, editHistory = list_append(if_not_exists(editHistory, :empty), :entry)',
         {
@@ -179,46 +200,43 @@ exports.handler = async (event) => {
       return ok({ message: 'Expense settled' });
     }
 
-    // GET /events/:eventId/expenses — event-level expense summary
-    const eventExpMatch = path.match(/^\/events\/([^/]+)\/expenses$/);
-    if (method === 'GET' && eventExpMatch) {
-      const eid = eventExpMatch[1];
-      const m = await db.get(process.env.MEMBERS_TABLE, { eventId: eid, userId });
-      if (!m.Item) return err('Forbidden', 403);
-      const isAdmin = ['creator', 'admin'].includes(m.Item.role);
-
-      const result = await db.scan({
-        TableName: process.env.EXPENSES_TABLE,
-        FilterExpression: 'eventId = :eid',
-        ExpressionAttributeValues: { ':eid': eid },
-      });
-
-      const expenses = result.Items || [];
-      if (!isAdmin) {
-        // Members see only their own and totals
-        const mine = expenses.filter((e) => e.requestedBy === userId);
-        const totalApproved = expenses.reduce((s, e) => s + (e.approvedAmount || 0), 0);
-        const totalSpent = expenses.reduce((s, e) => s + (e.amountSpent || 0), 0);
-        return ok({ mine, totalApproved, totalSpent });
-      }
-
-      // Admins see full breakdown with who is owed
-      const summary = {};
-      for (const e of expenses) {
-        if (!summary[e.requestedBy]) summary[e.requestedBy] = { userId: e.requestedBy, totalRequested: 0, totalApproved: 0, totalSpent: 0, totalSettled: 0, unsettled: 0 };
-        summary[e.requestedBy].totalRequested += e.amount || 0;
-        summary[e.requestedBy].totalApproved += e.approvedAmount || 0;
-        summary[e.requestedBy].totalSpent += e.amountSpent || 0;
-        if (e.status === 'settled') summary[e.requestedBy].totalSettled += e.amountSpent || 0;
-        else summary[e.requestedBy].unsettled += e.amountSpent || 0;
-      }
-
-      return ok({ expenses, summary: Object.values(summary) });
-    }
-
     return err('Not found', 404);
   } catch (e) {
     console.error(e);
     return err('Internal server error', 500);
   }
 };
+
+// Shared handler for the event-level expense summary (admins see everything,
+// members see only their own requests plus totals).
+async function handleEventExpenses(eid, userId) {
+  const m = await db.get(process.env.MEMBERS_TABLE, { eventId: eid, userId });
+  if (!m.Item) return err('Forbidden', 403);
+  const isAdmin = ['creator', 'admin'].includes(m.Item.role);
+
+  const result = await db.scan({
+    TableName: process.env.EXPENSES_TABLE,
+    FilterExpression: 'eventId = :eid',
+    ExpressionAttributeValues: { ':eid': eid },
+  });
+
+  const expenses = result.Items || [];
+  if (!isAdmin) {
+    const mine = expenses.filter((e) => e.requestedBy === userId);
+    const totalApproved = expenses.reduce((s, e) => s + (e.approvedAmount || 0), 0);
+    const totalSpent = expenses.reduce((s, e) => s + (e.amountSpent || 0), 0);
+    return ok({ mine, totalApproved, totalSpent });
+  }
+
+  const summary = {};
+  for (const e of expenses) {
+    if (!summary[e.requestedBy]) summary[e.requestedBy] = { userId: e.requestedBy, totalRequested: 0, totalApproved: 0, totalSpent: 0, totalSettled: 0, unsettled: 0 };
+    summary[e.requestedBy].totalRequested += e.amount || 0;
+    summary[e.requestedBy].totalApproved += e.approvedAmount || 0;
+    summary[e.requestedBy].totalSpent += e.amountSpent || 0;
+    if (e.status === 'settled') summary[e.requestedBy].totalSettled += e.amountSpent || 0;
+    else summary[e.requestedBy].unsettled += e.amountSpent || 0;
+  }
+
+  return ok({ expenses, summary: Object.values(summary) });
+}

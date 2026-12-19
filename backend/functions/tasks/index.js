@@ -346,14 +346,66 @@ exports.handler = async (event) => {
         {}
       );
 
-      // Notify all claimers and poster (except commenter)
-      const toNotify = [...new Set([task.createdBy, ...(task.claimedBy || [])])].filter((id) => id !== userId);
-      for (const uid of toNotify) {
+      // Notify poster, everyone on the task, and prior commenters (minus the author)
+      const participants = new Set([task.createdBy, ...(task.claimedBy || [])]);
+      (task.comments || []).forEach((c) => { if (c.userId) participants.add(c.userId); });
+      participants.delete(userId);
+      for (const uid of participants) {
         await storeNotification(uid, eventId, 'TASK_COMMENT',
           `${comment.userName}: "${text.slice(0, 60)}"`, { taskId });
       }
 
       return ok(comment, 201);
+    }
+
+    // PUT /tasks/:taskId/comments/:commentId — edit your own comment (admins too)
+    const commentEditMatch = path.match(/^\/tasks\/([^/]+)\/comments\/([^/]+)$/);
+    if (method === 'PUT' && commentEditMatch) {
+      await requireApproved(eventId, userId);
+      const commentId = commentEditMatch[2];
+      const body = JSON.parse(event.body || '{}');
+      const { text: newText } = body;
+      if (!newText) return err('text is required');
+
+      const comments = (task.comments || []).map((c) => {
+        const mine = c.userId === userId;
+        const privileged = [ROLES.CREATOR, ROLES.ADMIN].includes(role);
+        if (c.commentId === commentId && (mine || privileged)) {
+          return {
+            ...c, text: newText,
+            editedAt: new Date().toISOString(),
+            editedBy: userId,
+          };
+        }
+        return c;
+      });
+      const target = (task.comments || []).find((c) => c.commentId === commentId);
+      if (!target) return err('Comment not found', 404);
+      const allowed = target.userId === userId || [ROLES.CREATOR, ROLES.ADMIN].includes(role);
+      if (!allowed) return err('Forbidden', 403);
+
+      await db.update(process.env.TASKS_TABLE, { taskId },
+        'SET comments = :c, updatedAt = :now',
+        { ':c': comments, ':now': new Date().toISOString() }, {}
+      );
+      return ok({ message: 'Comment updated' });
+    }
+
+    // DELETE /tasks/:taskId/comments/:commentId — own comment (admins too)
+    if (method === 'DELETE' && commentEditMatch) {
+      await requireApproved(eventId, userId);
+      const commentId = commentEditMatch[2];
+      const target = (task.comments || []).find((c) => c.commentId === commentId);
+      if (!target) return err('Comment not found', 404);
+      const allowed = target.userId === userId || [ROLES.CREATOR, ROLES.ADMIN].includes(role);
+      if (!allowed) return err('Forbidden', 403);
+
+      const comments = (task.comments || []).filter((c) => c.commentId !== commentId);
+      await db.update(process.env.TASKS_TABLE, { taskId },
+        'SET comments = :c, updatedAt = :now',
+        { ':c': comments, ':now': new Date().toISOString() }, {}
+      );
+      return ok({ message: 'Comment deleted' });
     }
 
     // GET /tasks/:taskId/comments
