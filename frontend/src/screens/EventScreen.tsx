@@ -1,7 +1,10 @@
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Plus, Filter, Bell, Settings, Share2 } from 'lucide-react';
+import { ArrowLeft, Plus, Bell, Settings, Share2, Trophy, Flag, Hourglass } from 'lucide-react';
+import { LanguageMenu } from '../components/LanguageMenu';
+import { TaskFilters } from '../components/TaskFilters';
+import { applyTaskFilters, activeFilterCount, EMPTY_FILTERS, type TaskFilterState } from '../lib/taskFilters';
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -12,6 +15,8 @@ import { BottomNav } from '../components/BottomNav';
 import { NotificationDrawer } from '../components/NotificationDrawer';
 import { EventEditModal } from '../components/EventEditModal';
 import { InviteModal } from '../components/InviteModal';
+import { useMutation } from '@tanstack/react-query';
+import toast from 'react-hot-toast';
 
 type Tab = 'needs_people' | 'claimed' | 'done' | 'mine';
 
@@ -19,14 +24,30 @@ export function EventScreen() {
   const { eventId } = useParams<{ eventId: string }>();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { displayField, toggleLanguage, showingEnglish } = useLanguage();
+  const { displayField, t } = useLanguage();
+
+  const endEventMutation = useMutation({
+    mutationFn: () => api.post(`/events/${eventId}/end`),
+    onSuccess: () => {
+      toast.success('Event ended — thank-you notes sent to everyone 🎉');
+      setShowEndConfirm(false);
+      navigate(`/events/${eventId}/summary`);
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
   const [activeTab, setActiveTab] = useState<Tab>('needs_people');
   const [showCreate, setShowCreate] = useState(false);
-  const [filterPriority, setFilterPriority] = useState<string>('all');
+  // Filters persist per event for the browser session
+  const filterKey = `milkar.filters.${eventId}`;
+  const [filters, setFiltersState] = useState<TaskFilterState>(() => {
+    try { return { ...EMPTY_FILTERS, ...JSON.parse(sessionStorage.getItem(filterKey) || '{}') }; } catch { return EMPTY_FILTERS; }
+  });
+  const setFilters = (f: TaskFilterState) => { setFiltersState(f); sessionStorage.setItem(filterKey, JSON.stringify(f)); };
   const [showFilters, setShowFilters] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [showEditEvent, setShowEditEvent] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
+  const [showEndConfirm, setShowEndConfirm] = useState(false);
 
   const { data: event, refetch: refetchEvent } = useQuery({
     queryKey: ['event', eventId],
@@ -55,29 +76,16 @@ export function EventScreen() {
   const isAdmin = event?.role === 'creator' || event?.role === 'admin';
   const approvedMember = (event?.memberStatus ?? 'approved') === 'approved';
 
-  const filteredTasks = tasks.filter((t) => {
-    if (filterPriority !== 'all' && t.priority !== filterPriority) return false;
-    return true;
+  const filteredTasks = applyTaskFilters(tasks, filters, {
+    userId: myUserId,
+    text: (t) => `${displayField(t, 'title')} ${displayField(t, 'description')}`,
   });
 
+  // Order comes from the chosen sort (default: late first, then priority, then deadline)
   const needsPeopleTasks = filteredTasks
     .filter((t) => t.status === 'open' || t.status === 'help_requested' ||
       t.status === 'escalated' ||
-      (t.status === 'claimed' && t.claimedCount < t.peopleNeeded))
-    .sort((a, b) => {
-      // Late tasks float to the very top of Needs People, then priority, then deadline
-      const late = (t: Task) =>
-        t.deadline && new Date(t.deadline).getTime() < Date.now() &&
-        !['done', 'approved'].includes(t.status);
-      const la = late(a) ? 0 : 1;
-      const lb = late(b) ? 0 : 1;
-      if (la !== lb) return la - lb;
-      const priorityOrder = { high: 0, medium: 1, low: 2 };
-      if (priorityOrder[a.priority] !== priorityOrder[b.priority])
-        return priorityOrder[a.priority] - priorityOrder[b.priority];
-      if (a.deadline && b.deadline) return new Date(a.deadline).getTime() - new Date(b.deadline).getTime();
-      return 0;
-    });
+      (t.status === 'claimed' && t.claimedCount < t.peopleNeeded));
 
   const claimedTasks = filteredTasks.filter((t) =>
     (t.status === 'claimed' || t.status === 'help_requested') && t.claimedCount >= t.peopleNeeded
@@ -130,9 +138,7 @@ export function EventScreen() {
             <Bell size={16} />
             {unreadHere > 0 && <span className="absolute -top-1 -right-1 bg-red-500 text-white text-xs rounded-full px-1.5 min-w-[18px]">{unreadHere > 9 ? '9+' : unreadHere}</span>}
           </button>
-          <button onClick={toggleLanguage} className={`text-xs font-bold px-2 py-1 rounded-full ${showingEnglish ? 'bg-white text-indigo-600' : 'bg-indigo-500 text-white'}`} title="Toggle language">
-            {showingEnglish ? 'EN' : (user?.preferredLanguage || 'EN').toUpperCase().slice(0,2)}
-          </button>
+          <LanguageMenu />
           {event && (
             <button onClick={() => setShowInvite(true)} className="p-2 bg-indigo-500 rounded-full" title="Invite / share">
               <Share2 size={16} />
@@ -144,19 +150,32 @@ export function EventScreen() {
             </button>
           )}
         </div>
-        {event?.role && (
-          <span className="text-xs bg-indigo-500 px-2 py-1 rounded-full">{event.role}</span>
-        )}
+        <div className="flex items-center gap-2 flex-wrap">
+          {event?.role && (
+            <span className="text-xs bg-white/15 px-2 py-1 rounded-full capitalize">{event.role}</span>
+          )}
+          <span className="flex-1" />
+          {approvedMember && event && (
+            <button onClick={() => navigate(`/events/${eventId}/summary`)} className="text-xs bg-white/15 hover:bg-white/25 px-2.5 py-1 rounded-full font-medium flex items-center gap-1">
+              <Trophy size={12} /> {t('summary')}
+            </button>
+          )}
+          {event?.role === 'creator' && event?.status === 'active' && (
+            <button onClick={() => setShowEndConfirm(true)} className="text-xs bg-rose-500 hover:bg-rose-600 text-white px-2.5 py-1 rounded-full font-medium flex items-center gap-1" title={t('endEvent')}>
+              <Flag size={12} /> {t('endEvent')}
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Tabs */}
       <div className="bg-white border-b border-gray-200 sticky top-0 z-10">
         <div className="flex overflow-x-auto">
           {[
-            { key: 'needs_people', label: 'Needs People', count: needsPeopleTasks.length },
-            { key: 'claimed', label: 'Claimed', count: claimedTasks.length },
-            { key: 'done', label: 'Done', count: doneTasks.length },
-            { key: 'mine', label: 'Mine', count: mineTasks.length },
+            { key: 'needs_people', label: t('needsPeople'), count: needsPeopleTasks.length },
+            { key: 'claimed', label: t('claimed'), count: claimedTasks.length },
+            { key: 'done', label: t('done'), count: doneTasks.length },
+            { key: 'mine', label: t('mine'), count: mineTasks.length },
           ].map((tab) => (
             <button
               key={tab.key}
@@ -180,32 +199,43 @@ export function EventScreen() {
         </div>
       </div>
 
-      {/* Filter bar */}
-      <div className="px-4 py-2 bg-white border-b border-gray-100 flex items-center gap-2">
-        <button onClick={() => setShowFilters(!showFilters)} className="flex items-center gap-1 text-xs text-gray-500 border rounded-full px-3 py-1">
-          <Filter size={12} /> Filter
-        </button>
-        {showFilters && (
-          <>
-            {['all', 'high', 'medium', 'low'].map((p) => (
-              <button
-                key={p}
-                onClick={() => setFilterPriority(p)}
-                className={`text-xs rounded-full px-3 py-1 capitalize ${filterPriority === p ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-600'}`}
-              >
-                {p}
-              </button>
-            ))}
-          </>
-        )}
-      </div>
+      {/* Search + fine-grained filters */}
+      <TaskFilters value={filters} onChange={setFilters} open={showFilters} onToggle={() => setShowFilters((v) => !v)}
+        resultCount={filteredTasks.length} />
+
+      {/* Ended event banner */}
+      {event?.status === 'ended' && (
+        <div className="mx-4 mt-4 bg-purple-50 border border-purple-200 rounded-xl p-4 flex items-center justify-between">
+          <div>
+            <p className="text-sm font-semibold text-purple-800">{t('eventEnded')}</p>
+            <p className="text-xs text-purple-600">Your thank-you note and the event wrap-up are ready</p>
+          </div>
+          <button
+            onClick={() => navigate(`/events/${eventId}/summary`)}
+            className="bg-purple-600 text-white text-xs font-medium px-3 py-2 rounded-lg ml-3 flex-shrink-0"
+          >
+            {t('viewSummary')} →
+          </button>
+        </div>
+      )}
+
+      {/* Pending approval banner */}
+      {event && !approvedMember && (
+        <div className="mx-4 mt-4 bg-amber-50 border border-amber-200 rounded-xl p-4 flex items-center gap-3">
+          <Hourglass size={18} className="text-amber-500 flex-shrink-0" />
+          <div>
+            <p className="text-sm font-semibold text-amber-800">Waiting for approval</p>
+            <p className="text-xs text-amber-700">An admin has been notified. You can look around; you'll be able to take tasks once approved.</p>
+          </div>
+        </div>
+      )}
 
       {/* Task list */}
       {activeTab === 'mine' ? (
         <div className="px-4 py-4 space-y-6">
           <section>
             <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">
-              Volunteered for ({volunteered.length})
+              {t('volunteered')} ({volunteered.length})
             </h3>
             {volunteered.length === 0 ? (
               <p className="text-sm text-gray-400 py-2">Nothing claimed yet</p>
@@ -228,7 +258,7 @@ export function EventScreen() {
 
           <section>
             <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">
-              Posted by me ({posted.length})
+              {t('postedByMe')} ({posted.length})
             </h3>
             {posted.length === 0 ? (
               <p className="text-sm text-gray-400 py-2">You haven't posted tasks</p>
@@ -264,7 +294,10 @@ export function EventScreen() {
         <div className={`px-4 py-4 ${listLayout}`}>
           {currentTasks.length === 0 ? (
             <div className="text-center py-12 sm:col-span-2">
-              <p className="text-gray-400">No tasks here</p>
+              <p className="text-gray-400">{t('noTasks')}</p>
+              {activeFilterCount(filters) > 0 && (
+                <button onClick={() => setFilters({ ...EMPTY_FILTERS, sort: filters.sort })} className="mt-2 text-sm text-indigo-600 font-medium">Clear filters</button>
+              )}
             </div>
           ) : (
             currentTasks.map((task) => (
@@ -283,7 +316,7 @@ export function EventScreen() {
       )}
 
       {/* FAB */}
-      {approvedMember && (
+      {approvedMember && event?.status !== 'ended' && (
         <button
           onClick={() => setShowCreate(true)}
           className="fixed bottom-24 right-4 bg-indigo-600 text-white rounded-full p-4 shadow-lg hover:bg-indigo-700 transition-colors z-20"
@@ -310,6 +343,36 @@ export function EventScreen() {
       )}
       {showInvite && event && (
         <InviteModal event={event} onClose={() => setShowInvite(false)} onMembersChanged={refetchEvent} />
+      )}
+
+      {/* End event confirmation dialog */}
+      {showEndConfirm && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl p-6 w-full max-w-sm space-y-4">
+            <h2 className="text-lg font-bold text-gray-900">{t('endEvent')}?</h2>
+            <p className="text-sm text-gray-600">
+              This marks <strong>{event?.name}</strong> as ended. Every member gets a thank-you note written from their real record (tasks done, kudos), in their own language, and anyone with unsettled expenses gets a reminder.
+            </p>
+            {needsPeopleTasks.length + claimedTasks.length > 0 && (
+              <p className="text-xs bg-amber-50 text-amber-700 rounded-lg px-3 py-2">
+                {needsPeopleTasks.length + claimedTasks.length} task(s) are still open or in progress.
+              </p>
+            )}
+            <p className="text-xs text-gray-400">This cannot be undone. No new tasks can be posted afterwards.</p>
+            <div className="flex gap-3">
+              <button onClick={() => setShowEndConfirm(false)} className="flex-1 border border-gray-200 text-gray-600 rounded-xl py-3 text-sm">
+                Cancel
+              </button>
+              <button
+                onClick={() => endEventMutation.mutate()}
+                disabled={endEventMutation.isPending}
+                className="flex-1 bg-red-600 text-white rounded-xl py-3 text-sm font-medium"
+              >
+                {endEventMutation.isPending ? 'Ending…' : 'Yes, end event'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       <BottomNav eventId={eventId!} active="tasks" />

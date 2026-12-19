@@ -84,9 +84,12 @@ export function HomeScreen() {
             {endedEvents.length > 0 && (
               <div className="mb-6">
                 <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">Past Events</h2>
-                <div className="space-y-3 opacity-70">
+                <div className="space-y-3 opacity-80">
                   {endedEvents.map((ev) => (
-                    <EventCard key={ev.eventId} event={ev} onClick={() => navigate(`/events/${ev.eventId}`)} />
+                    <EventCard key={ev.eventId} event={ev}
+                      onClick={() => navigate(`/events/${ev.eventId}`)}
+                      onSummary={() => navigate(`/events/${ev.eventId}/summary`)}
+                    />
                   ))}
                 </div>
               </div>
@@ -109,14 +112,15 @@ export function HomeScreen() {
   );
 }
 
-function EventCard({ event, onClick }: { event: Event; onClick: () => void }) {
+function EventCard({ event, onClick, onSummary }: { event: Event; onClick: () => void; onSummary?: () => void }) {
   const roleBadge = { creator: 'bg-purple-100 text-purple-700', admin: 'bg-blue-100 text-blue-700', member: 'bg-gray-100 text-gray-600' };
   const start = (event.startDate || event.date || '').slice(0, 10);
   const end = (event.endDate || '').slice(0, 10);
   const dateLabel = start && end && end !== start ? `${start} → ${end}` : start;
 
   return (
-    <button onClick={onClick} className="w-full bg-white rounded-xl shadow-sm border border-gray-100 p-4 text-left hover:shadow-md transition-shadow">
+    <div role="button" tabIndex={0} onClick={onClick} onKeyDown={(e) => { if (e.key === 'Enter') onClick(); }}
+      className="w-full bg-white rounded-xl shadow-sm border border-gray-100 p-4 text-left hover:shadow-md transition-shadow cursor-pointer">
       <div className="flex items-start justify-between">
         <div className="flex-1">
           <div className="flex items-center gap-2 mb-1">
@@ -142,9 +146,15 @@ function EventCard({ event, onClick }: { event: Event; onClick: () => void }) {
               Waiting for approval
             </span>
           )}
+          {onSummary && event.memberStatus !== 'pending' && (
+            <button type="button" onClick={(e) => { e.stopPropagation(); onSummary(); }}
+              className="mt-2 inline-flex items-center gap-1 text-xs font-medium bg-purple-50 text-purple-700 border border-purple-100 px-2.5 py-1 rounded-full hover:bg-purple-100">
+              🏅 Summary &amp; thank-you note
+            </button>
+          )}
         </div>
         <ChevronRight size={16} className="text-gray-400 mt-1" />
       </div>
-    </button>
+    </div>
   );
 }

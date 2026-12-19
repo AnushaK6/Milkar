@@ -7,6 +7,10 @@ import type { Notification, Event } from '../lib/types';
 import { formatDistanceToNow } from 'date-fns';
 import { BottomNav } from '../components/BottomNav';
 import { AttachmentPicker, type Attachment } from '../components/AttachmentPicker';
+import { toApiAttachments } from '../lib/uploads';
+import { Translated } from '../components/Translated';
+import { LanguageMenu } from '../components/LanguageMenu';
+import { useLanguage } from '../contexts/LanguageContext';
 import { MediaPreview } from '../components/MediaPreview';
 import toast from 'react-hot-toast';
 import { useState } from 'react';
@@ -15,6 +19,7 @@ export function UpdatesScreen() {
   const { eventId } = useParams<{ eventId: string }>();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { t, pick } = useLanguage();
   const [tab, setTab] = useState<'notifications' | 'announcements'>('announcements');
   const [newAnnouncement, setNewAnnouncement] = useState('');
   const [annAttachments, setAnnAttachments] = useState<Attachment[]>([]);
@@ -31,8 +36,8 @@ export function UpdatesScreen() {
 
   const announceMutation = useMutation({
     mutationFn: () => api.post(`/events/${eventId}/announcements`, {
-      text: newAnnouncement,
-      attachments: annAttachments.map((a) => ({ fileUrl: a.fileUrl, fileName: a.fileName, kind: a.kind })),
+      text: newAnnouncement.trim(),
+      attachments: toApiAttachments(annAttachments),
     }),
     onSuccess: () => { setNewAnnouncement(''); setAnnAttachments([]); refetchAnn(); toast.success('Announcement posted'); },
     onError: (e: Error) => toast.error(e.message),
@@ -53,16 +58,17 @@ export function UpdatesScreen() {
       <div className="bg-indigo-600 text-white px-4 pt-12 pb-4">
         <div className="flex items-center gap-3">
           <button onClick={() => navigate(`/events/${eventId}`)}><ArrowLeft size={20} /></button>
-          <h1 className="text-lg font-bold">Updates</h1>
+          <h1 className="text-lg font-bold flex-1">{t('updates')}</h1>
+          <LanguageMenu />
         </div>
       </div>
 
       <div className="bg-white border-b border-gray-200">
         <div className="flex">
-          {(['announcements', 'notifications'] as const).map((t) => (
-            <button key={t} onClick={() => setTab(t)}
-              className={`flex-1 py-3 text-sm font-medium border-b-2 capitalize ${tab === t ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-gray-500'}`}>
-              {t}{t === 'notifications' && unread > 0 && <span className="ml-1.5 bg-red-500 text-white text-xs rounded-full px-1.5">{unread}</span>}
+          {(['announcements', 'notifications'] as const).map((k) => (
+            <button key={k} onClick={() => setTab(k)}
+              className={`flex-1 py-3 text-sm font-medium border-b-2 capitalize ${tab === k ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-gray-500'}`}>
+              {t(k)}{k === 'notifications' && unread > 0 && <span className="ml-1.5 bg-red-500 text-white text-xs rounded-full px-1.5">{unread}</span>}
             </button>
           ))}
         </div>
@@ -72,8 +78,10 @@ export function UpdatesScreen() {
         {tab === 'announcements' && (<>
           <div className="bg-white rounded-xl p-4 space-y-2">
             <textarea className="input resize-none h-16" placeholder="Post an announcement..." value={newAnnouncement} onChange={(e) => setNewAnnouncement(e.target.value)} />
-            <AttachmentPicker compact eventId={eventId} value={annAttachments} onChange={setAnnAttachments} />
-            <button onClick={() => newAnnouncement.trim() && announceMutation.mutate()} className="btn-primary w-full">Post</button>
+            <AttachmentPicker eventId={eventId} value={annAttachments} onChange={setAnnAttachments}
+              onTranscript={(tx) => setNewAnnouncement((v) => (v ? `${v} ${tx}` : tx))} />
+            <button onClick={() => (newAnnouncement.trim() || annAttachments.length) && announceMutation.mutate()}
+              disabled={announceMutation.isPending || (!newAnnouncement.trim() && !annAttachments.length)} className="btn-primary w-full">{announceMutation.isPending ? '…' : t('post')}</button>
           </div>
 
           {announcements.map((ann) => {
@@ -98,12 +106,13 @@ export function UpdatesScreen() {
                       </div>
                     ) : (
                       <>
-                        <p className="text-sm text-gray-800">{ann.text}</p>
+                        {ann.text && <p className="text-sm text-gray-800 whitespace-pre-line"><Translated original={ann.text} translated={ann.displayText} /></p>}
                         {(ann.attachments || []).length > 0 && (
                           <div className="mt-2 flex flex-wrap gap-2">
                             {ann.attachments!.map((a, i) => (
-                              <div key={i} className="w-28">
+                              <div key={i} className={a.kind === 'voice' ? 'w-full max-w-xs' : a.kind === 'proof' ? 'w-36' : ''}>
                                 <MediaPreview fileUrl={a.fileUrl} kind={a.kind === 'voice' ? 'audio' : a.kind === 'proof' ? 'image' : 'file'} fileName={a.fileName} />
+                                {a.kind === 'voice' && a.transcript && a.transcript !== ann.text && <p className="text-xs text-gray-400 mt-1 italic">“{a.transcript}”</p>}
                               </div>
                             ))}
                           </div>
@@ -115,7 +124,7 @@ export function UpdatesScreen() {
                     <div className="flex gap-1 ml-2">
                       {mine && <button onClick={() => { setEditingAnnId(ann.updateId); setEditText(ann.text || ''); }} className="p-1.5 hover:bg-gray-100 rounded"><Pencil size={14} className="text-gray-400" /></button>}
                       {isAdmin && <button onClick={() => pinMutation.mutate(ann.updateId)} className="p-1.5 hover:bg-gray-100 rounded"><Pin size={14} className={ann.pinned ? 'text-indigo-500' : 'text-gray-400'} /></button>}
-                      <button onClick={() => deleteMutation.mutate(ann.updateId)} className="p-1.5 hover:bg-red-50 rounded"><Trash2 size={14} className="text-red-400" /></button>
+                      {isAdmin && <button onClick={() => { if (confirm('Delete this announcement?')) deleteMutation.mutate(ann.updateId); }} className="p-1.5 hover:bg-red-50 rounded"><Trash2 size={14} className="text-red-400" /></button>}
                     </div>
                   )}
                 </div>
@@ -127,11 +136,16 @@ export function UpdatesScreen() {
 
         {tab === 'notifications' && (<>
           {eventNotifs.map((n) => (
-            <button key={n.updateId} onClick={() => { if (!n.read) readMutation.mutate(n.updateId); }}
+            <button key={n.updateId} onClick={() => {
+              if (!n.read) readMutation.mutate(n.updateId);
+              const taskId = n.metadata?.taskId as string | undefined;
+              if (n.type === 'EVENT_ENDED') navigate(`/events/${eventId}/summary`);
+              else if (taskId) navigate(`/tasks/${taskId}`);
+            }}
               className={`w-full text-left bg-white rounded-xl p-4 flex items-start gap-3 ${!n.read ? 'border-l-4 border-indigo-500' : ''}`}>
               <Bell size={16} className={`mt-0.5 flex-shrink-0 ${!n.read ? 'text-indigo-500' : 'text-gray-400'}`} />
               <div>
-                <p className={`text-sm ${!n.read ? 'font-medium text-gray-900' : 'text-gray-600'}`}>{n.message || n.text}</p>
+                <p className={`text-sm ${!n.read ? 'font-medium text-gray-900' : 'text-gray-600'}`}>{pick(n.message || n.text, n.displayMessage).text}</p>
                 <p className="text-xs text-gray-400 mt-0.5">{formatDistanceToNow(new Date(n.createdAt), { addSuffix: true })}</p>
               </div>
             </button>

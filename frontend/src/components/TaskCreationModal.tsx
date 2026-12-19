@@ -1,6 +1,8 @@
-import { useState, useRef } from 'react';
+import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { Mic, MicOff, Sparkles, X, Loader2 } from 'lucide-react';
+import { Mic, Sparkles, X, Loader2 } from 'lucide-react';
+import { VoiceRecorder } from './VoiceRecorder';
+import type { Recording } from '../lib/useVoiceRecorder';
 import { useAuth } from '../contexts/AuthContext';
 import { api } from '../lib/api';
 import toast from 'react-hot-toast';
@@ -16,21 +18,11 @@ interface Props {
 
 type Mode = 'choice' | 'text' | 'voice' | 'confirm';
 
-interface SpeechRecognitionLike {
-  lang: string;
-  interimResults: boolean;
-  continuous: boolean;
-  start: () => void;
-  onresult: ((e: { results: ArrayLike<{ 0: { transcript: string } }> }) => void) | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-}
 
 export function TaskCreationModal({ eventId, onClose, onCreated }: Props) {
   const { user } = useAuth();
   const [mode, setMode] = useState<Mode>('choice');
   const [rawText, setRawText] = useState('');
-  const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [suggestion, setSuggestion] = useState<AISuggestion | null>(null);
 
@@ -43,102 +35,43 @@ export function TaskCreationModal({ eventId, onClose, onCreated }: Props) {
   const [peopleNeeded, setPeopleNeeded] = useState(1);
   const [proofType, setProofType] = useState<ProofType>('none');
 
-  const mediaRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
-  const browserRecRef = useRef<SpeechRecognitionLike | null>(null);
-
-  // ── Voice → S3 → AWS Transcribe → AI parse ──────────────────────────────
-  // Falls back to the browser's built-in speech recognition when Transcribe is
-  // unavailable (the project's Free-plan SCP denies transcribe:* until the
-  // account plan changes), so voice task creation still works in a demo.
+  // ── Voice → live transcript → parser ─────────────────────────────────────
+  // The browser transcribes live while recording (free; Amazon Transcribe is
+  // blocked on the Free plan). If the browser produced no text, the audio is
+  // sent to Transcribe as a fallback — that path works once the account allows it.
   const feedToAi = (text: string) => {
     setRawText(text);
     aiSuggestMutation.mutate(text);
   };
 
-  const transcribeViaBrowser = () => {
-    const W = window as unknown as {
-      SpeechRecognition?: new () => SpeechRecognitionLike;
-      webkitSpeechRecognition?: new () => SpeechRecognitionLike;
-    };
-    const Ctor = W.SpeechRecognition || W.webkitSpeechRecognition;
-    if (!Ctor) {
-      toast.error('Voice transcription unavailable in this browser — please type the task');
-      setMode('text');
-      return;
+  const transcribeViaAws = async (r: Recording): Promise<string> => {
+    const uploaded = await uploadAttachment(r.blob, `task-${Date.now()}.${r.extension}`, 'voice', eventId);
+    const started = await api.post<{ jobName: string }>('/voice/transcribe', {
+      audioUrl: uploaded.s3Uri,
+      languageCode: transcribeLanguageCode(user?.preferredLanguage),
+    });
+    for (let i = 0; i < 40; i++) {
+      await new Promise((res) => setTimeout(res, 3000));
+      const res = await api.get<{ status: string; transcript: string | null }>(`/voice/transcribe/${encodeURIComponent(started.jobName)}`);
+      if (res.status === 'COMPLETED') return res.transcript || '';
+      if (res.status === 'FAILED') break;
     }
-    const rec = new Ctor();
-    rec.lang = { hi: 'hi-IN' }[user?.preferredLanguage || ''] || 'en-IN';
-    rec.interimResults = false;
-    rec.continuous = false;
-    rec.onresult = (e) => {
-      const said = Array.from(e.results as ArrayLike<{ 0: { transcript: string } }>)
-        .map((r) => r[0].transcript).join(' ');
-      if (said) feedToAi(said);
-    };
-    rec.onerror = () => { toast.error('Browser speech recognition failed — switch to text'); setMode('text'); };
-    rec.onend = () => setRecording(false);
-    try { rec.start(); setRecording(true); } catch { setMode('text'); }
-    browserRecRef.current = rec;
+    return '';
   };
 
-  const transcribeRecording = async (blob: Blob) => {
+  const onVoiceDone = async (r: Recording) => {
+    if (r.transcript) { feedToAi(r.transcript); return; }
     setTranscribing(true);
     try {
-      const uploaded = await uploadAttachment(blob, `note-${Date.now()}.webm`, 'voice', eventId);
-      const started = await api.post<{ jobName: string }>('/voice/transcribe', {
-        audioUrl: uploaded.s3Uri,
-        languageCode: transcribeLanguageCode(user?.preferredLanguage),
-      });
-
-      let transcript = '';
-      for (let i = 0; i < 40; i++) {
-        await new Promise((r) => setTimeout(r, 3000));
-        const res = await api.get<{ status: string; transcript: string | null }>(
-          `/voice/transcribe/${encodeURIComponent(started.jobName)}`,
-        );
-        if (res.status === 'COMPLETED') { transcript = res.transcript || ''; break; }
-        if (res.status === 'FAILED') throw new Error('AWS transcription failed');
-      }
-      if (!transcript) throw new Error('AWS transcription timed out');
-      feedToAi(transcript);
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : '';
-      toast('AWS Transcribe unavailable — using on-device speech recognition.', { icon: '🎙️' });
-      console.warn('Transcribe path failed; falling back to browser speech:', msg);
-      transcribeViaBrowser();
+      const text = await transcribeViaAws(r);
+      if (text) { feedToAi(text); return; }
+      throw new Error('empty');
+    } catch {
+      toast("Couldn't catch that — type it instead and we'll fill the form.", { icon: '🎙️' });
+      setMode('text');
     } finally {
       setTranscribing(false);
     }
-  };
-
-  const startRecording = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mr = new MediaRecorder(stream);
-      mediaRef.current = mr;
-      chunksRef.current = [];
-      mr.ondataavailable = (e) => chunksRef.current.push(e.data);
-      mr.onstop = async () => {
-        const blob = new Blob(chunksRef.current, { type: 'audio/webm' });
-        stream.getTracks().forEach((t) => t.stop());
-        await transcribeRecording(blob);
-      };
-      mr.start();
-      setRecording(true);
-    } catch {
-      toast.error('Microphone access denied');
-    }
-  };
-
-  const stopRecording = () => {
-    if (browserRecRef.current) {
-      try { browserRecRef.current.onresult = null; browserRecRef.current.onend = null; } catch { /* noop */ }
-      setRecording(false);
-      return;
-    }
-    mediaRef.current?.stop();
-    setRecording(false);
   };
 
   const aiSuggestMutation = useMutation({
@@ -206,32 +139,19 @@ export function TaskCreationModal({ eventId, onClose, onCreated }: Props) {
           )}
 
           {mode === 'voice' && (
-            <div className="text-center space-y-6 py-8">
-              <div className={`mx-auto w-24 h-24 rounded-full flex items-center justify-center ${
-                transcribing ? 'bg-gray-100' : recording ? 'bg-red-100 animate-pulse' : 'bg-indigo-100'
-              }`}>
-                {transcribing
-                  ? <Loader2 size={40} className="text-gray-500 animate-spin" />
-                  : recording
-                    ? <MicOff size={40} className="text-red-600" />
-                    : <Mic size={40} className="text-indigo-600" />}
-              </div>
-              <p className="text-gray-600">
-                {transcribing
-                  ? 'Transcribing with AWS Transcribe…'
-                  : recording
-                    ? 'Recording… tap stop when done'
-                    : 'Tap to start — speak in any language'}
-              </p>
-              <button
-                onClick={recording ? stopRecording : startRecording}
-                disabled={transcribing}
-                className={`btn-primary px-8 ${recording ? 'bg-red-600 hover:bg-red-700' : ''} ${transcribing ? 'opacity-60' : ''}`}
-              >
-                {transcribing ? 'Working…' : recording ? 'Stop recording' : 'Start recording'}
-              </button>
-              <button onClick={() => setMode('text')} className="block mx-auto text-sm text-gray-400">
-                Switch to text
+            <div className="space-y-4 py-2">
+              {transcribing || aiSuggestMutation.isPending ? (
+                <div className="text-center py-10 space-y-3">
+                  <Loader2 size={36} className="mx-auto text-indigo-500 animate-spin" />
+                  <p className="text-sm text-gray-600">{transcribing ? 'Transcribing…' : 'Filling in the task details…'}</p>
+                  {rawText && <p className="text-sm text-gray-500 italic px-4">“{rawText}”</p>}
+                </div>
+              ) : (
+                <VoiceRecorder size="lg" onDone={onVoiceDone} onCancel={() => setMode('choice')}
+                  hint="Speak naturally, e.g. “Hall mein 40 kursiyan lagani hain, shaam 5 baje tak”" />
+              )}
+              <button onClick={() => setMode('text')} className="block mx-auto text-sm text-gray-400 hover:text-gray-600">
+                Type instead
               </button>
             </div>
           )}
@@ -288,8 +208,16 @@ export function TaskCreationModal({ eventId, onClose, onCreated }: Props) {
                 </div>
                 <div>
                   <label className="text-xs text-gray-500 mb-1 block">People needed</label>
-                  <input className="input" type="number" min={1} value={peopleNeeded} onChange={(e) => setPeopleNeeded(Number(e.target.value))} />
+                  <input className="input" type="number" min={1} value={peopleNeeded} onChange={(e) => setPeopleNeeded(Math.max(1, Number(e.target.value) || 1))} />
                 </div>
+              </div>
+              <div className="flex gap-2 -mt-1">
+                {[{ l: 'Small · 1', n: 1 }, { l: 'Medium · 2–3', n: 3 }, { l: 'Large · 5+', n: 5 }].map((o) => (
+                  <button key={o.n} type="button" onClick={() => setPeopleNeeded(o.n)}
+                    className={`flex-1 text-xs rounded-full py-1.5 border transition-colors ${peopleNeeded === o.n ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-gray-600 border-gray-200 hover:border-indigo-300'}`}>
+                    {o.l}
+                  </button>
+                ))}
               </div>
 
               <div>

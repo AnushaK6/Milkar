@@ -21,8 +21,8 @@ const LANGUAGES = [
   { code: 'zh', label: '中文' },
 ];
 
-export function AuthScreen() {
-  const [mode, setMode] = useState<Mode>('signin');
+export function AuthScreen({ joinCode }: { joinCode?: string } = {}) {
+  const [mode, setMode] = useState<Mode>(joinCode ? 'signup' : 'signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
@@ -91,6 +91,13 @@ export function AuthScreen() {
           <h1 className="text-2xl font-bold text-indigo-600">Milkar</h1>
           <p className="text-sm text-gray-500 mt-1">Volunteer event task manager</p>
         </div>
+
+        {joinCode && (
+          <div className="mb-5 rounded-xl bg-indigo-50 border border-indigo-100 px-4 py-3 text-center">
+            <p className="text-sm font-semibold text-indigo-700">You've been invited to an event</p>
+            <p className="text-xs text-indigo-500 mt-0.5">Sign up or sign in to join with code <span className="font-mono font-bold tracking-wider">{joinCode}</span></p>
+          </div>
+        )}
 
         {mode !== 'confirm' && (
           <>

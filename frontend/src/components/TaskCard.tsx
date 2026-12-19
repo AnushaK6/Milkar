@@ -1,5 +1,6 @@
 import { useMutation } from '@tanstack/react-query';
-import { Clock, MapPin, AlertTriangle } from 'lucide-react';
+import { Clock, MapPin, AlertTriangle, HandHelping } from 'lucide-react';
+import { useLanguage } from '../contexts/LanguageContext';
 import type { Task, Member } from '../lib/types';
 import { api } from '../lib/api';
 import { PriorityBadge } from './PriorityBadge';
@@ -20,6 +21,9 @@ export function TaskCard({ task, currentUserId, memberMap, onUpdate, onClick, di
   const isMine = task.claimedBy?.includes(currentUserId);
   const isLate = task.deadline && isPast(new Date(task.deadline)) && task.status !== 'done' && task.status !== 'approved';
   const spotsLeft = task.peopleNeeded - (task.claimedCount || 0);
+  const { t, originalField } = useLanguage();
+  const original = originalField(task, 'title');
+  const helpOpen = task.status === 'help_requested' || (task.helpRequest && !task.helpRequest.fulfilledAt && spotsLeft > 0);
 
   const claimMutation = useMutation({
     mutationFn: (e: React.MouseEvent) => {
@@ -43,16 +47,18 @@ export function TaskCard({ task, currentUserId, memberMap, onUpdate, onClick, di
             <PriorityBadge priority={task.priority} small />
             <StatusBadge status={task.status} small />
             {task.isFollowUp && <span className="text-xs bg-orange-100 text-orange-600 px-1.5 py-0.5 rounded-full">Follow-up</span>}
-            {isLate && <span className="text-xs bg-red-100 text-red-600 px-1.5 py-0.5 rounded-full flex items-center gap-1"><AlertTriangle size={10} /> Late</span>}
+            {isLate && <span className="text-xs bg-red-100 text-red-600 px-1.5 py-0.5 rounded-full flex items-center gap-1"><AlertTriangle size={10} /> {t('late')}</span>}
+            {helpOpen && task.helpRequest && task.status !== 'help_requested' && <span className="text-xs bg-orange-100 text-orange-700 px-1.5 py-0.5 rounded-full flex items-center gap-1"><HandHelping size={10} /> +{task.helpRequest.additionalPeople}</span>}
           </div>
           <h3 className="font-semibold text-gray-900 leading-tight">{displayTitle || task.displayTitle || task.title}</h3>
+          {original && <p className="text-xs text-gray-400 mt-0.5 line-clamp-1">{original}</p>}
         </div>
         {/* Spots indicator */}
         <div className="text-right flex-shrink-0">
           <div className={`text-xs font-medium ${spotsLeft > 0 ? 'text-orange-600' : 'text-green-600'}`}>
             {task.claimedCount}/{task.peopleNeeded}
           </div>
-          <div className="text-xs text-gray-400">filled</div>
+          <div className="text-xs text-gray-400">{t('filled')}</div>
         </div>
       </div>
 
@@ -91,12 +97,12 @@ export function TaskCard({ task, currentUserId, memberMap, onUpdate, onClick, di
           disabled={claimMutation.isPending}
           className="mt-3 w-full bg-indigo-600 text-white text-sm py-2 rounded-lg font-medium hover:bg-indigo-700"
         >
-          {claimMutation.isPending ? 'Claiming...' : "I'll take this"}
+          {claimMutation.isPending ? '…' : t('takeTask')}
         </button>
       )}
 
       {isMine && (
-        <div className="mt-2 text-xs text-indigo-600 font-medium">✓ You're on this</div>
+        <div className="mt-2 text-xs text-indigo-600 font-medium">✓ {t('youreOn')}</div>
       )}
     </button>
   );

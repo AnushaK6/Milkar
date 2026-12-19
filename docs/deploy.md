@@ -21,7 +21,30 @@ Total time: about 30–40 minutes.
 
 ---
 
-## Step 1 — Enable Bedrock model access
+## Running on the AWS Free plan (no Translate / Transcribe / Bedrock)
+
+On a Free-plan project, Amazon Translate, Transcribe and Comprehend are blocked by
+a service control policy, and Bedrock stays unavailable until account
+verification completes. Milkar still delivers every spec feature by falling back
+to free, no-key alternatives, and switches back to the AWS service automatically
+once it becomes available. No code change is needed.
+
+| Feature | Uses when available | Free fallback in use now |
+|---|---|---|
+| Content translation (tasks, comments, announcements, notifications) | Amazon Translate → Bedrock | MyMemory public MT API, called from Lambda and cached per language in the Translations table |
+| UI labels | (none) | Hand-written Hindi; other languages translated once and cached on the device |
+| Voice → text | Amazon Transcribe | Browser speech recognition, live while you record. The audio is still saved to S3 as the voice note |
+| Task autofill, chatbot, thank-you notes | Bedrock (Nova Lite) | Rule-based parser, rule-based chatbot, and a thank-you note written from a template using real task records |
+| Spoken playback | Amazon Polly (Hindi + Indian English, voice Kajal) | Phone's built-in text-to-speech for other languages |
+
+MyMemory allows 5,000 characters per day anonymously. Each text is translated
+only once per language, so this is usually enough for a demo. To raise the
+limit to 50,000 characters per day, deploy with a contact email:
+`npx cdk deploy -c myMemoryEmail=you@example.com`.
+
+---
+
+## Step 1 — Enable Bedrock model access (optional — skip on the Free plan)
 
 The AI features (task autofill, chatbot, thank-you notes) use Amazon Nova Lite.
 

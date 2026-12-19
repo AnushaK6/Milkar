@@ -1,4 +1,5 @@
 const { db, ok, err, getUserId } = require('/opt/nodejs/utils');
+const { listEventTasks, listEventMembers, listEventExpenses, buildMemberSummary, buildEventStats, buildMoneyStats } = require('/opt/nodejs/summary');
 const { CognitoIdentityProviderClient, AdminDeleteUserCommand } = require('@aws-sdk/client-cognito-identity-provider');
 
 const cognito = new CognitoIdentityProviderClient({ region: process.env.REGION });
@@ -57,58 +58,46 @@ exports.handler = async (event) => {
     return ok({ message: 'Account deleted' });
   }
 
-  // GET /events/{eventId}/summary
+  // GET /events/{eventId}/summary — event wrap-up: your thank-you note (written
+  // when the creator ends the event, or generated now as a preview), event-wide
+  // stats and a helpers leaderboard, and money still to settle.
   const summaryMatch = path.match(/^\/events\/([^/]+)\/summary$/);
   if (method === 'GET' && summaryMatch) {
     const eventId = summaryMatch[1];
     const member = await db.get(process.env.MEMBERS_TABLE, { eventId, userId });
-    if (!member.Item) return err('Not a member', 403);
+    if (!member.Item || member.Item.status !== 'approved') return err('Not a member', 403);
+    const ev = (await db.get(process.env.EVENTS_TABLE, { eventId })).Item;
+    if (!ev) return err('Event not found', 404);
 
-    const tasks = await db.query({
-      TableName: process.env.TASKS_TABLE,
-      IndexName: 'eventId-index',
-      KeyConditionExpression: 'eventId = :eid',
-      ExpressionAttributeValues: { ':eid': eventId },
-    });
+    const [tasks, members, expenses] = await Promise.all([
+      listEventTasks(eventId), listEventMembers(eventId), listEventExpenses(eventId),
+    ]);
+    const users = await Promise.all(members.map((m) => db.get(process.env.USERS_TABLE, { userId: m.userId }).then((r) => r.Item).catch(() => null)));
+    const usersById = Object.fromEntries(users.filter(Boolean).map((u) => [u.userId, u]));
+    const me = usersById[userId] || (await db.get(process.env.USERS_TABLE, { userId })).Item || {};
 
-    const myPosted = (tasks.Items || []).filter((t) => t.createdBy === userId);
-    const myClaimed = (tasks.Items || []).filter((t) => t.claimedBy?.includes(userId));
-    const myDone = myClaimed.filter((t) => t.status === 'done' || t.status === 'approved');
-    const kudosReceived = myDone.reduce((sum, t) => sum + (t.kudosFor?.[userId] || 0), 0);
-
-    const { BedrockRuntimeClient, InvokeModelCommand } = require('@aws-sdk/client-bedrock-runtime');
-    const bedrock = new BedrockRuntimeClient({ region: process.env.REGION });
-
-    const user = await db.get(process.env.USERS_TABLE, { userId });
-    const userName = user.Item?.name || 'Volunteer';
-
-    const prompt = `Write a warm, personal thank-you note (3-4 sentences) for a volunteer named ${userName} who completed ${myDone.length} tasks, posted ${myPosted.length} tasks, and received ${kudosReceived} kudos at a community event. Be specific and appreciative.`;
-
-    let thankYouNote = `Thank you, ${userName}! You completed ${myDone.length} tasks and received ${kudosReceived} kudos. Your contribution made this event possible.`;
-
-    try {
-      const bedrockRes = await bedrock.send(new InvokeModelCommand({
-        modelId: 'amazon.nova-lite-v1:0',
-        contentType: 'application/json',
-        accept: 'application/json',
-        body: JSON.stringify({
-          messages: [{ role: 'user', content: [{ text: prompt }] }],
-          inferenceConfig: { maxTokens: 200 },
-        }),
-      }));
-      const parsed = JSON.parse(new TextDecoder().decode(bedrockRes.body));
-      thankYouNote = parsed.output?.message?.content?.[0]?.text || thankYouNote;
-    } catch (e) {
-      console.error('Bedrock error:', e.message);
+    // Reuse the stored note unless the viewer has since changed language
+    let personal = member.Item.summary;
+    if (!personal || personal.language !== (me.preferredLanguage || 'en')) {
+      personal = await buildMemberSummary({ event: ev, member: member.Item, user: me, tasks });
+      if (ev.status === 'ended') {
+        await db.update(process.env.MEMBERS_TABLE, { eventId, userId }, 'SET summary = :s',
+          { ':s': JSON.parse(JSON.stringify(personal)) }, {}).catch(() => {});
+      }
     }
 
+    const isAdmin = ['creator', 'admin'].includes(member.Item.role);
+    const money = buildMoneyStats(expenses, usersById);
     return ok({
-      userId,
-      userName,
-      tasksCompleted: myDone.length,
-      tasksPosted: myPosted.length,
-      kudosReceived,
-      thankYouNote,
+      event: { eventId, name: ev.name, place: ev.place, startDate: ev.startDate, endDate: ev.endDate, status: ev.status, endedAt: ev.endedAt },
+      isFinal: ev.status === 'ended',
+      personal,
+      stats: buildEventStats(tasks, members, usersById),
+      // Members see only totals; poster/admin detail stays with admins
+      money: isAdmin ? money : { totalApproved: money.totalApproved, totalSpent: money.totalSpent, totalOwed: money.totalOwed, people: money.people.filter((p) => p.userId === userId) },
+      // legacy flat fields
+      userId, userName: personal.userName, tasksCompleted: personal.tasksCompleted,
+      tasksPosted: personal.tasksPosted, kudosReceived: personal.kudosReceived, thankYouNote: personal.thankYouNote,
     });
   }
 

@@ -62,76 +62,168 @@ const getUserId = (event) => {
   return claims?.sub || null;
 };
 
-// ─── Translation helper with caching ──────────────────────────────────────
-// Never throws: if Translate is unavailable (access denied, service not enabled,
-// throttling), the original text is returned so task creation still succeeds.
-const translateText = async (text, targetLang, sourceLang = 'auto') => {
-  if (!text || targetLang === sourceLang) return text;
-  const cacheKey = `${Buffer.from(text).toString('base64').slice(0, 50)}_${targetLang}`;
+// ─── Translation ──────────────────────────────────────────────────────────
+// Chain: DynamoDB cache → Amazon Translate → Bedrock (Nova Lite) → MyMemory
+// (free public MT API, no key needed) → original text. Each text is translated
+// once per target language and cached, so the external engine is only hit for
+// new content. On the AWS Free plan Translate is SCP-denied and Bedrock needs a
+// verified account; the chain remembers a denial for the life of the Lambda
+// container so we don't pay a failing round-trip on every string.
+const crypto = require('crypto');
+// engine → epoch ms it's disabled until (AWS denials: for the container's
+// life; MyMemory quota/outage: 30 min). Texts that failed on every engine are
+// not retried for 10 min, so list polling never stalls on a dead translator.
+const disabledUntil = new Map();
+const recentFailures = new Map();
+const FOREVER = Number.MAX_SAFE_INTEGER;
+
+const SCRIPT_LANGS = [
+  [/[\u0900-\u097F]/, 'hi'], [/[\u0980-\u09FF]/, 'bn'], [/[\u0A80-\u0AFF]/, 'gu'],
+  [/[\u0B80-\u0BFF]/, 'ta'], [/[\u0C00-\u0C7F]/, 'te'], [/[\u0C80-\u0CFF]/, 'kn'],
+  [/[\u0D00-\u0D7F]/, 'ml'], [/[\u0600-\u06FF]/, 'ar'], [/[\u4E00-\u9FFF]/, 'zh'],
+];
+const DEVANAGARI_LANGS = new Set(['hi', 'mr']);
+const LATIN_LANGS = new Set(['en', 'fr', 'de', 'es']);
+
+// Best-effort source language from the script, refined by the author's
+// preferred language (e.g. Devanagari from a Marathi speaker is 'mr').
+const detectLanguage = (text, hint) => {
+  for (const [re, lang] of SCRIPT_LANGS) {
+    if (re.test(text)) {
+      if (lang === 'hi' && hint && DEVANAGARI_LANGS.has(hint)) return hint;
+      return lang;
+    }
+  }
+  return hint && LATIN_LANGS.has(hint) ? hint : 'en';
+};
+
+const cacheKeyFor = (text, targetLang) =>
+  `${crypto.createHash('sha256').update(text).digest('hex').slice(0, 40)}_${targetLang}`;
+
+const viaAmazonTranslate = async (text, source, target) => {
+  const r = await translate.send(new TranslateTextCommand({ Text: text, SourceLanguageCode: source, TargetLanguageCode: target }));
+  return r.TranslatedText;
+};
+
+const viaBedrock = async (text, source, target) => {
+  const { BedrockRuntimeClient, InvokeModelCommand } = require('@aws-sdk/client-bedrock-runtime');
+  if (!bedrockClients) {
+    const regions = [...new Set([region, 'us-east-1'])];
+    bedrockClients = regions.map((r) => new BedrockRuntimeClient({ region: r }));
+  }
+  const prompt = `Translate the following text from language code "${source}" to "${target}". Reply with ONLY the translation, no quotes, no explanation.\n\n${text}`;
+  let lastErr;
+  for (const client of bedrockClients) {
+    try {
+      const res = await client.send(new InvokeModelCommand({
+        modelId: 'amazon.nova-lite-v1:0', contentType: 'application/json', accept: 'application/json',
+        body: JSON.stringify({ messages: [{ role: 'user', content: [{ text: prompt }] }], inferenceConfig: { maxTokens: 600, temperature: 0.1 } }),
+      }));
+      const out = (JSON.parse(new TextDecoder().decode(res.body)).output?.message?.content?.[0]?.text || '').trim();
+      if (out) return out;
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new Error('Bedrock returned nothing');
+};
+
+// MyMemory accepts ≤500 bytes per request: split on sentence boundaries.
+const chunkText = (text, max = 400) => {
+  const parts = text.split(/(?<=[.!?।\n])\s+/);
+  const chunks = [];
+  let cur = '';
+  for (const p of parts) {
+    if (Buffer.byteLength(cur + ' ' + p) > max && cur) { chunks.push(cur); cur = p; }
+    else cur = cur ? `${cur} ${p}` : p;
+  }
+  if (cur) chunks.push(cur);
+  return chunks.flatMap((c) => (Buffer.byteLength(c) > 480 ? c.match(/[\s\S]{1,150}/g) : [c]));
+};
+
+const viaMyMemory = async (text, source, target) => {
+  const out = [];
+  for (const chunk of chunkText(text)) {
+    const url = new URL('https://api.mymemory.translated.net/get');
+    url.searchParams.set('q', chunk);
+    url.searchParams.set('langpair', `${source}|${target}`);
+    if (process.env.MYMEMORY_EMAIL) url.searchParams.set('de', process.env.MYMEMORY_EMAIL);
+    const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
+    const data = await res.json();
+    const t = data?.responseData?.translatedText;
+    if (Number(data?.responseStatus) !== 200 || !t || /MYMEMORY WARNING|QUERY LENGTH LIMIT/i.test(t)) {
+      throw new Error(`MyMemory ${data?.responseStatus}: ${data?.responseDetails || t || ''}`.slice(0, 200));
+    }
+    out.push(t);
+  }
+  return out.join(' ');
+};
+
+const ENGINES = [
+  ['translate', viaAmazonTranslate, (e) => /AccessDenied|explicit deny|SubscriptionRequired|not authorized/i.test(`${e.name} ${e.message}`)],
+  ['bedrock', viaBedrock, (e) => /AccessDenied|Operation not allowed|not authorized|ValidationException/i.test(`${e.name} ${e.message}`)],
+  ['mymemory', viaMyMemory, (e) => /quota|WARNING|ALL AVAILABLE|429|403/i.test(e.message || '')],
+];
+
+// Never throws: returns the original text when every engine fails, so the
+// caller can still show content (with the original kept underneath).
+const translateText = async (text, targetLang, sourceLang = 'auto', hintLang) => {
+  if (!text || !targetLang) return text;
+  const source = sourceLang && sourceLang !== 'auto' ? sourceLang : detectLanguage(text, hintLang);
+  if (source === targetLang) return text;
+
+  const cacheKey = cacheKeyFor(text, targetLang);
+  if ((recentFailures.get(cacheKey) || 0) > Date.now()) return text;
   try {
     const cached = await db.get(process.env.TRANSLATIONS_TABLE, { cacheKey });
-    if (cached.Item) return cached.Item.translatedText;
+    if (cached.Item?.translatedText) return cached.Item.translatedText;
   } catch (_) {}
 
-  try {
-    const result = await translate.send(new TranslateTextCommand({
-      Text: text,
-      SourceLanguageCode: sourceLang,
-      TargetLanguageCode: targetLang,
-    }));
-    const translatedText = result.TranslatedText;
-
-    await db.put(process.env.TRANSLATIONS_TABLE, { cacheKey, translatedText, originalText: text, targetLang, createdAt: Date.now() }).catch(() => {});
-    return translatedText;
-  } catch (e) {
-    // This project's SCP denies translate:TranslateText. Fall back to Bedrock
-    // (Nova Lite) for translation; if that is unavailable too (e.g. account
-    // verification still pending), return the original text so the app works.
+  for (const [name, fn, isPermanent] of ENGINES) {
+    if ((disabledUntil.get(name) || 0) > Date.now()) continue;
     try {
-      const { BedrockRuntimeClient, InvokeModelCommand } = require('@aws-sdk/client-bedrock-runtime');
-      if (!bedrockClients) {
-        const regions = [...new Set([process.env.REGION || 'ap-southeast-2', 'us-east-1'])];
-        bedrockClients = regions.map((r) => new BedrockRuntimeClient({ region: r }));
+      const out = (await fn(text, source, targetLang) || '').trim();
+      if (!out) continue;
+      if (out !== text) {
+        await db.put(process.env.TRANSLATIONS_TABLE, {
+          cacheKey, translatedText: out, originalText: text, sourceLang: source, targetLang,
+          engine: name, createdAt: Date.now(),
+          ttl: Math.floor(Date.now() / 1000) + 180 * 24 * 3600,
+        }).catch(() => {});
       }
-      const prompt = `Translate the following text to language code "${targetLang}". Reply with ONLY the translation, no quotes, no explanation.\n\n${text}`;
-      for (const client of bedrockClients) {
-        try {
-          const res = await client.send(new InvokeModelCommand({
-            modelId: 'amazon.nova-lite-v1:0',
-            contentType: 'application/json',
-            accept: 'application/json',
-            body: JSON.stringify({
-              messages: [{ role: 'user', content: [{ text: prompt }] }],
-              inferenceConfig: { maxTokens: 600, temperature: 0.1 },
-            }),
-          }));
-          const parsed = JSON.parse(new TextDecoder().decode(res.body));
-          const out = (parsed.output?.message?.content?.[0]?.text || '').trim();
-          if (out) {
-            await db.put(process.env.TRANSLATIONS_TABLE, { cacheKey, translatedText: out, originalText: text, targetLang, createdAt: Date.now(), engine: 'bedrock' }).catch(() => {});
-            return out;
-          }
-        } catch (_) { /* try next region */ }
-      }
-    } catch (e2) {
-      console.warn('Bedrock translation fallback failed:', e2.message || e2.name);
+      return out;
+    } catch (e) {
+      if (isPermanent(e)) disabledUntil.set(name, name === 'mymemory' ? Date.now() + 30 * 60 * 1000 : FOREVER);
+      console.warn(`translate[${name}] ${source}->${targetLang} failed:`, e.message || e.name);
     }
-    console.warn('Translate unavailable, falling back to original text:', e.message || e.__type || e.name);
-    return text;
   }
+  recentFailures.set(cacheKey, Date.now() + 10 * 60 * 1000);
+  return text;
 };
 
 // ─── Translate an object's text fields into multiple languages ─────────────
-const translateForLanguages = async (texts, languages) => {
+const translateForLanguages = async (texts, languages, hintLang) => {
   const results = {};
-  for (const lang of languages || ['en']) {
+  await Promise.all((languages || ['en']).map(async (lang) => {
     results[lang] = {};
     for (const [key, value] of Object.entries(texts)) {
-      // store the (possibly untranslated) value — callers show original text beneath
-      results[lang][key] = value ? await translateText(value, lang) : value || '';
+      results[lang][key] = value ? await translateText(value, lang, 'auto', hintLang) : value || '';
     }
-  }
+  }));
   return results;
+};
+
+// Run async jobs with bounded concurrency and an overall time budget, so a
+// first visit in a new language can't blow API Gateway's 30s limit — anything
+// left over is translated on the next fetch.
+const runBudgeted = async (jobs, { concurrency = 6, budgetMs = 9000 } = {}) => {
+  const deadline = Date.now() + budgetMs;
+  let i = 0;
+  const worker = async () => {
+    while (i < jobs.length && Date.now() < deadline) {
+      const job = jobs[i++];
+      try { await job(); } catch (e) { console.warn('budgeted job failed:', e.message); }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, worker));
 };
 
 // ─── Send SNS notification ──────────────────────────────────────────────────
@@ -163,7 +255,11 @@ const sendEmail = async (toEmail, subject, body) => {
 };
 
 // ─── Store an in-app notification ────────────────────────────────────────────
+// Pass metadata.actorId (the user who caused the notification) and the actor
+// never gets notified about their own action.
 const storeNotification = async (userId, eventId, type, message, metadata = {}) => {
+  if (!userId) return;
+  if (metadata.actorId && metadata.actorId === userId) return;
   const { v4: uuidv4 } = require('uuid');
   const updateId = uuidv4();
   const eventTtl = metadata.eventEndDate
@@ -177,6 +273,7 @@ const storeNotification = async (userId, eventId, type, message, metadata = {}) 
 };
 
 // ─── Get event members' languages ────────────────────────────────────────────
+// Member rows don't carry a language; it lives on the user profile.
 const getEventLanguages = async (eventId) => {
   const result = await db.query({
     TableName: process.env.MEMBERS_TABLE,
@@ -184,15 +281,22 @@ const getEventLanguages = async (eventId) => {
     ExpressionAttributeValues: { ':eid': eventId },
   });
   const langs = new Set(['en']);
-  for (const m of result.Items || []) {
-    if (m.preferredLanguage) langs.add(m.preferredLanguage);
-  }
+  await Promise.all((result.Items || []).map(async (m) => {
+    if (m.preferredLanguage) { langs.add(m.preferredLanguage); return; }
+    const u = await db.get(process.env.USERS_TABLE, { userId: m.userId }).catch(() => ({}));
+    if (u.Item?.preferredLanguage) langs.add(u.Item.preferredLanguage);
+  }));
   return [...langs];
+};
+
+const getUserLanguage = async (userId) => {
+  const u = await db.get(process.env.USERS_TABLE, { userId }).catch(() => ({}));
+  return u.Item?.preferredLanguage || 'en';
 };
 
 module.exports = {
   db, ok, err, getUserId,
-  translateText, translateForLanguages,
-  sendSNS, sendEmail, storeNotification, getEventLanguages,
+  translateText, translateForLanguages, detectLanguage, runBudgeted,
+  sendSNS, sendEmail, storeNotification, getEventLanguages, getUserLanguage,
   ddb, translate, sns, ses,
 };

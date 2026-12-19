@@ -25,6 +25,7 @@ export interface Event {
   inviteCode: string;
   invitedEmails?: string[];
   status: 'active' | 'ended';
+  budget?: number | null;
   createdBy: string;
   createdAt: string;
   role?: Role;
@@ -64,7 +65,10 @@ export interface Task {
   proof?: { note?: string; voiceNoteUrl?: string; photoUrl?: string; fileUrl?: string };
   comments?: Comment[];
   photoFlagged?: boolean;
-  helpRequest?: { requestedBy: string; reason: string; additionalPeople: number };
+  helpRequest?: { requestedBy: string; reason: string; additionalPeople: number; requestedAt?: string; fulfilledAt?: string };
+  kudosNote?: string;
+  sourceLanguage?: string;
+  viewerLanguage?: string;
   isFollowUp?: boolean;
   parentTaskId?: string;
   kudos?: boolean;
@@ -79,7 +83,8 @@ export interface Comment {
   createdAt: string;
   editedAt?: string;
   editedBy?: string;
-  attachments?: Array<{ fileUrl: string; fileName?: string; kind: string }>;
+  displayText?: string;
+  attachments?: Array<{ fileUrl: string; fileName?: string; kind: string; transcript?: string }>;
 }
 
 export interface Notification {
@@ -94,7 +99,9 @@ export interface Notification {
   metadata?: Record<string, unknown>;
   pinned?: boolean;
   userName?: string;
-  attachments?: Array<{ fileUrl: string; fileName?: string; kind: string }>;
+  displayText?: string;
+  displayMessage?: string;
+  attachments?: Array<{ fileUrl: string; fileName?: string; kind: string; transcript?: string }>;
 }
 
 export interface Expense {
@@ -102,16 +109,31 @@ export interface Expense {
   taskId: string;
   eventId: string;
   requestedBy: string;
+  requesterName?: string;
+  taskTitle?: string;
+  canApprove?: boolean;
   amount: number;
   reason: string;
   status: ExpenseStatus;
   approvedAmount?: number;
+  approvalReason?: string;
+  advanceGiven?: number;
+  advanceMethod?: string;
   amountSpent?: number;
+  spendNote?: string;
   receiptUrl?: string;
+  receiptTotal?: number | null;
+  receiptMismatch?: boolean;
   overspent?: boolean;
   duplicateFlag?: boolean;
+  balance?: number;
   createdAt: string;
   settledAt?: string;
+  settledAmount?: number;
+  settleDirection?: 'org_pays_helper' | 'helper_returns' | 'even';
+  paymentMethod?: string;
+  paymentRef?: string;
+  editHistory?: Array<{ action: string; by: string; at: string; [k: string]: unknown }>;
 }
 
 export interface AISuggestion {

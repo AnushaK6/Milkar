@@ -1,204 +1,193 @@
+import { useMemo, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation } from '@tanstack/react-query';
-import { ArrowLeft, CheckCircle, XCircle, AlertTriangle } from 'lucide-react';
+import { ArrowLeft, AlertTriangle, PiggyBank, Pencil } from 'lucide-react';
+import toast from 'react-hot-toast';
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import type { Event, Expense } from '../lib/types';
+import { useLanguage } from '../contexts/LanguageContext';
+import type { Event, Expense, Member } from '../lib/types';
 import { BottomNav } from '../components/BottomNav';
-import toast from 'react-hot-toast';
-import { useState } from 'react';
+import { ExpenseCard } from '../components/ExpenseCard';
+import { expenseStage, expenseFlagged } from '../lib/expenses';
 
-interface ExpenseSummary {
-  userId: string;
-  totalRequested: number;
-  totalApproved: number;
-  totalSpent: number;
-  totalSettled: number;
-  unsettled: number;
-}
-
+interface PersonRow { userId: string; name: string; totalRequested: number; totalApproved: number; totalSpent: number; totalSettled: number; advance: number; owed: number; holding: number }
+interface Totals { requested: number; approved: number; spent: number; advanced: number; settled: number; pending: number }
 interface EventExpensesResponse {
+  isAdmin?: boolean;
   expenses: Expense[];
-  summary: ExpenseSummary[];
   mine?: Expense[];
-  totalApproved?: number;
-  totalSpent?: number;
+  summary: PersonRow[];
+  totals?: Totals;
+  budget?: number | null;
+  overBudget?: boolean;
 }
+
+const rupees = (n?: number | null) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
+
+const STAGES = [
+  { key: 'all', label: 'All' },
+  { key: 'pending', label: 'Needs approval' },
+  { key: 'awaiting_spend', label: 'Awaiting spend' },
+  { key: 'to_settle', label: 'To settle' },
+  { key: 'settled', label: 'Settled' },
+  { key: 'declined', label: 'Declined' },
+  { key: 'flagged', label: '⚠ Flagged' },
+] as const;
 
 export function MoneyScreen() {
   const { eventId } = useParams<{ eventId: string }>();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const [tab, setTab] = useState<'requests' | 'summary'>('requests');
+  const { t } = useLanguage();
+  const [tab, setTab] = useState<'requests' | 'people'>('requests');
+  const [stage, setStage] = useState<string>('all');
+  const [editBudget, setEditBudget] = useState<string | null>(null);
 
-  const { data: event } = useQuery({
-    queryKey: ['event', eventId],
-    queryFn: () => api.get<Event>(`/events/${eventId}`),
-  });
-
-  const { data: expData, refetch } = useQuery({
+  const { data: event, refetch: refetchEvent } = useQuery({ queryKey: ['event', eventId], queryFn: () => api.get<Event>(`/events/${eventId}`) });
+  const { data: members = [] } = useQuery({ queryKey: ['members', eventId], queryFn: () => api.get<Member[]>(`/events/${eventId}/members`) });
+  const { data, refetch } = useQuery({
     queryKey: ['event-expenses', eventId],
     queryFn: () => api.get<EventExpensesResponse>(`/events/${eventId}/expenses`),
+    refetchInterval: 20000,
   });
 
-  const isAdmin = event?.role === 'creator' || event?.role === 'admin';
-  const expenses = expData?.expenses || expData?.mine || [];
-  const summary = expData?.summary || [];
-  const pending = expenses.filter((e) => e.status === 'pending');
+  const isAdmin = data?.isAdmin ?? (event?.role === 'creator' || event?.role === 'admin');
+  const expenses = useMemo(() => data?.expenses || data?.mine || [], [data]);
+  const names = Object.fromEntries(members.map((m) => [m.userId, m.name]));
+  const nameOf = (id: string) => (id === user?.userId ? 'You' : names[id] || 'Member');
 
-  const approveMutation = useMutation({
-    mutationFn: ({ expenseId, verdict }: { expenseId: string; verdict: string }) =>
-      api.post(`/expenses/${expenseId}/approve`, { verdict }),
-    onSuccess: () => { toast.success('Decision saved'); refetch(); },
+  const counts = useMemo(() => {
+    const c: Record<string, number> = { all: expenses.length, flagged: 0 };
+    for (const e of expenses) { c[expenseStage(e)] = (c[expenseStage(e)] || 0) + 1; if (expenseFlagged(e)) c.flagged += 1; }
+    return c;
+  }, [expenses]);
+  const shown = expenses
+    .filter((e) => stage === 'all' || (stage === 'flagged' ? expenseFlagged(e) : expenseStage(e) === stage))
+    .sort((a, b) => {
+      const order = ['pending', 'to_settle', 'awaiting_spend', 'settled', 'declined'];
+      return order.indexOf(expenseStage(a)) - order.indexOf(expenseStage(b)) || +new Date(b.createdAt) - +new Date(a.createdAt);
+    });
+
+  const budgetM = useMutation({
+    mutationFn: (budget: number | null) => api.put(`/events/${eventId}`, { budget }),
+    onSuccess: () => { toast.success('Budget saved'); setEditBudget(null); refetchEvent(); refetch(); },
+    onError: (e: Error) => toast.error(e.message),
   });
 
-  const settleMutation = useMutation({
-    mutationFn: (expenseId: string) =>
-      api.post(`/expenses/${expenseId}/settle`, { method: 'manual' }),
-    onSuccess: () => { toast.success('Marked as settled'); refetch(); },
-  });
-
-  const statusColor = (status: string) => {
-    if (status === 'settled') return 'bg-green-100 text-green-700';
-    if (status === 'approved' || status === 'approved_different') return 'bg-blue-100 text-blue-700';
-    if (status === 'declined') return 'bg-red-100 text-red-700';
-    return 'bg-yellow-100 text-yellow-700';
-  };
+  const totals = data?.totals;
+  const budget = data?.budget ?? event?.budget ?? null;
+  const owedTotal = (data?.summary || []).reduce((n, p) => n + (p.owed || 0), 0);
+  const holdingTotal = (data?.summary || []).reduce((n, p) => n + (p.holding || 0), 0);
+  const budgetPct = budget && totals ? Math.min(100, (totals.approved / budget) * 100) : 0;
 
   return (
     <div className="min-h-screen bg-gray-50 pb-20">
-      <div className="bg-indigo-600 text-white px-4 pt-12 pb-4">
-        <div className="flex items-center gap-3">
+      <div className="bg-gradient-to-br from-emerald-600 to-teal-700 text-white px-4 pt-12 pb-5">
+        <div className="flex items-center gap-3 mb-4">
           <button onClick={() => navigate(`/events/${eventId}`)}><ArrowLeft size={20} /></button>
-          <h1 className="text-lg font-bold">Money</h1>
+          <h1 className="text-lg font-bold flex-1">{t('money')}</h1>
+        </div>
+        {totals && (
+          <div className="grid grid-cols-3 gap-2">
+            {[
+              { l: 'Approved', v: totals.approved },
+              { l: 'Spent', v: totals.spent },
+              { l: isAdmin ? 'Still owed' : 'Settled', v: isAdmin ? owedTotal : totals.settled },
+            ].map((x) => (
+              <div key={x.l} className="bg-white/15 rounded-xl p-2.5 text-center ring-1 ring-white/15">
+                <p className="text-lg font-bold tabular-nums">{rupees(x.v)}</p>
+                <p className="text-[11px] text-white/80">{x.l}</p>
+              </div>
+            ))}
+          </div>
+        )}
+        {/* Budget */}
+        <div className="mt-3">
+          {editBudget !== null ? (
+            <div className="flex gap-2">
+              <input className="input !py-2 text-gray-900" type="number" min={0} placeholder="Event budget (₹)" value={editBudget} onChange={(e) => setEditBudget(e.target.value)} />
+              <button onClick={() => budgetM.mutate(editBudget === '' ? null : Number(editBudget))} className="bg-white text-emerald-700 rounded-xl px-4 text-sm font-medium">Save</button>
+            </div>
+          ) : budget ? (
+            <button onClick={() => isAdmin && setEditBudget(String(budget))} className="w-full text-left">
+              <div className="flex justify-between text-xs text-white/85 mb-1">
+                <span className="flex items-center gap-1"><PiggyBank size={12} /> {rupees(totals?.approved)} of {rupees(budget)} budget approved</span>
+                {data?.overBudget && <span className="font-semibold text-amber-200">Over budget</span>}
+              </div>
+              <div className="h-1.5 rounded-full bg-white/20 overflow-hidden"><div className={`h-full rounded-full ${data?.overBudget ? 'bg-amber-300' : 'bg-white'}`} style={{ width: `${budgetPct}%` }} /></div>
+            </button>
+          ) : isAdmin ? (
+            <button onClick={() => setEditBudget('')} className="text-xs text-white/85 flex items-center gap-1 hover:text-white"><Pencil size={11} /> Set an event budget</button>
+          ) : null}
         </div>
       </div>
 
-      <div className="bg-white border-b border-gray-200">
+      <div className="bg-white border-b border-gray-200 sticky top-0 z-10">
         <div className="flex">
-          {(['requests', 'summary'] as const).map((t) => (
-            <button
-              key={t}
-              onClick={() => setTab(t)}
-              className={`flex-1 py-3 text-sm font-medium border-b-2 capitalize ${tab === t ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-gray-500'}`}
-            >
-              {t === 'requests' && pending.length > 0 ? `Requests (${pending.length})` : t.charAt(0).toUpperCase() + t.slice(1)}
+          {(['requests', 'people'] as const).map((k) => (
+            <button key={k} onClick={() => setTab(k)}
+              className={`flex-1 py-3 text-sm font-medium border-b-2 ${tab === k ? 'border-emerald-600 text-emerald-700' : 'border-transparent text-gray-500'}`}>
+              {k === 'requests' ? `Requests${counts.pending ? ` (${counts.pending})` : ''}` : isAdmin ? 'Who is owed' : 'My balance'}
             </button>
           ))}
         </div>
-      </div>
-
-      <div className="px-4 py-4 space-y-3">
         {tab === 'requests' && (
-          <>
-            {expenses.length === 0 && (
-              <div className="text-center py-8 text-gray-400">No expense requests</div>
-            )}
-            {expenses.map((exp) => (
-              <div key={exp.expenseId} className={`bg-white rounded-xl p-4 ${exp.overspent || exp.duplicateFlag ? 'border-l-4 border-orange-400' : ''}`}>
-                <div className="flex items-start justify-between mb-2">
-                  <div>
-                    <p className="font-medium text-gray-900">{exp.reason}</p>
-                    <p className="text-sm text-gray-500">Requested: ₹{exp.amount}</p>
-                    {exp.approvedAmount !== undefined && exp.approvedAmount !== exp.amount && (
-                      <p className="text-sm text-blue-600">Approved: ₹{exp.approvedAmount}</p>
-                    )}
-                    {exp.amountSpent !== undefined && (
-                      <p className="text-sm text-gray-700">Spent: ₹{exp.amountSpent}</p>
-                    )}
-                  </div>
-                  <span className={`text-xs px-2 py-0.5 rounded-full ${statusColor(exp.status)}`}>
-                    {exp.status.replace('_', ' ')}
-                  </span>
-                </div>
-
-                {(exp.overspent || exp.duplicateFlag) && (
-                  <div className="flex items-center gap-1 text-orange-600 text-xs mb-2">
-                    <AlertTriangle size={12} />
-                    {exp.overspent && <span>Overspent</span>}
-                    {exp.duplicateFlag && <span>Duplicate receipt detected</span>}
-                  </div>
-                )}
-
-                {isAdmin && exp.status === 'pending' && (
-                  <div className="flex gap-2 mt-3">
-                    <button
-                      onClick={() => approveMutation.mutate({ expenseId: exp.expenseId, verdict: 'approved' })}
-                      className="flex-1 bg-green-600 text-white text-sm py-2 rounded-lg flex items-center justify-center gap-1"
-                    >
-                      <CheckCircle size={14} /> Approve
-                    </button>
-                    <button
-                      onClick={() => approveMutation.mutate({ expenseId: exp.expenseId, verdict: 'declined' })}
-                      className="flex-1 border border-red-200 text-red-600 text-sm py-2 rounded-lg flex items-center justify-center gap-1"
-                    >
-                      <XCircle size={14} /> Decline
-                    </button>
-                  </div>
-                )}
-
-                {isAdmin && (exp.status === 'approved' || exp.status === 'approved_different') && exp.amountSpent !== undefined && (
-                  <button
-                    onClick={() => settleMutation.mutate(exp.expenseId)}
-                    className="mt-2 w-full border border-gray-200 text-gray-600 text-sm py-2 rounded-lg"
-                  >
-                    Mark as settled (paid back)
-                  </button>
-                )}
-              </div>
+          <div className="flex gap-1.5 overflow-x-auto px-4 py-2 no-scrollbar">
+            {STAGES.filter((s) => s.key === 'all' || counts[s.key]).map((s) => (
+              <button key={s.key} onClick={() => setStage(s.key)}
+                className={`flex-shrink-0 text-xs rounded-full px-3 py-1 border ${stage === s.key ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-gray-600 border-gray-200'}`}>
+                {s.label} <span className="opacity-70">{counts[s.key] || 0}</span>
+              </button>
             ))}
-          </>
-        )}
-
-        {tab === 'summary' && isAdmin && (
-          <>
-            {summary.length === 0 && (
-              <div className="text-center py-8 text-gray-400">No expenses yet</div>
-            )}
-            {summary.map((s) => (
-              <div key={s.userId} className="bg-white rounded-xl p-4">
-                <div className="flex items-center justify-between mb-2">
-                  <p className="font-medium text-gray-900">
-                    {s.userId === user?.userId ? 'You' : s.userId}
-                  </p>
-                  {s.unsettled > 0 && (
-                    <span className="text-sm font-semibold text-red-600">Owed ₹{s.unsettled}</span>
-                  )}
-                </div>
-                <div className="grid grid-cols-3 gap-2 text-center">
-                  <div className="bg-gray-50 rounded-lg p-2">
-                    <p className="text-xs text-gray-500">Requested</p>
-                    <p className="font-semibold text-sm">₹{s.totalRequested}</p>
-                  </div>
-                  <div className="bg-blue-50 rounded-lg p-2">
-                    <p className="text-xs text-gray-500">Spent</p>
-                    <p className="font-semibold text-sm text-blue-700">₹{s.totalSpent}</p>
-                  </div>
-                  <div className="bg-green-50 rounded-lg p-2">
-                    <p className="text-xs text-gray-500">Settled</p>
-                    <p className="font-semibold text-sm text-green-700">₹{s.totalSettled}</p>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </>
-        )}
-
-        {tab === 'summary' && !isAdmin && (
-          <div className="bg-white rounded-xl p-4">
-            <p className="text-sm text-gray-500 mb-3">Your expenses</p>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="bg-indigo-50 rounded-lg p-3 text-center">
-                <p className="text-xs text-gray-500">Total approved</p>
-                <p className="font-bold text-indigo-700">₹{expData?.totalApproved || 0}</p>
-              </div>
-              <div className="bg-green-50 rounded-lg p-3 text-center">
-                <p className="text-xs text-gray-500">Total spent</p>
-                <p className="font-bold text-green-700">₹{expData?.totalSpent || 0}</p>
-              </div>
-            </div>
           </div>
         )}
+      </div>
+
+      <div className="px-4 py-4 space-y-3 max-w-2xl mx-auto">
+        {tab === 'requests' && (<>
+          {shown.length === 0 && (
+            <div className="text-center py-12 text-gray-400 text-sm">
+              {expenses.length ? 'Nothing in this stage' : 'No money requests yet. Helpers can tap “Need money” on a task they are doing.'}
+            </div>
+          )}
+          {shown.map((e) => (
+            <ExpenseCard key={e.expenseId} expense={e} myUserId={user?.userId} canApprove={!!e.canApprove || isAdmin}
+              nameOf={nameOf} onChanged={refetch} showTask onOpenTask={() => navigate(`/tasks/${e.taskId}`)} />
+          ))}
+        </>)}
+
+        {tab === 'people' && (<>
+          {isAdmin && (owedTotal > 0 || holdingTotal > 0) && (
+            <div className="grid grid-cols-2 gap-2">
+              <div className="rounded-xl bg-rose-50 text-rose-700 p-3"><p className="text-lg font-bold">{rupees(owedTotal)}</p><p className="text-xs">to pay back</p></div>
+              <div className="rounded-xl bg-amber-50 text-amber-800 p-3"><p className="text-lg font-bold">{rupees(holdingTotal)}</p><p className="text-xs">advance cash still out</p></div>
+            </div>
+          )}
+          {(data?.summary || []).length === 0 && <div className="text-center py-12 text-gray-400 text-sm">No expenses yet</div>}
+          {(data?.summary || []).map((p) => (
+            <div key={p.userId} className="bg-white rounded-2xl p-4 shadow-sm ring-1 ring-gray-100">
+              <div className="flex items-center gap-3 mb-3">
+                <div className="w-9 h-9 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-semibold">{(p.name || '?')[0]}</div>
+                <p className="font-medium flex-1">{p.userId === user?.userId ? 'You' : p.name}</p>
+                {p.owed > 0 && <span className="text-sm font-semibold text-rose-600">owed {rupees(p.owed)}</span>}
+                {p.holding > 0 && <span className="text-sm font-semibold text-amber-700">holds {rupees(p.holding)}</span>}
+                {!p.owed && !p.holding && <span className="text-xs text-emerald-600 font-medium">✓ all square</span>}
+              </div>
+              <div className="grid grid-cols-4 gap-1.5 text-center">
+                {[['Approved', p.totalApproved], ['Advance', p.advance], ['Spent', p.totalSpent], ['Settled', p.totalSettled]].map(([l, v]) => (
+                  <div key={l as string} className="bg-gray-50 rounded-lg py-1.5">
+                    <p className="text-sm font-semibold tabular-nums">{rupees(v as number)}</p>
+                    <p className="text-[10px] text-gray-500">{l}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+          {!isAdmin && (
+            <p className="text-xs text-gray-400 text-center flex items-center justify-center gap-1"><AlertTriangle size={11} /> Detailed records are visible to the task poster and admins.</p>
+          )}
+        </>)}
       </div>
 
       <BottomNav eventId={eventId!} active="money" />

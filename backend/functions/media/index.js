@@ -21,6 +21,13 @@ exports.handler = async (event) => {
   if (method === 'GET' && path === '/media/presign') {
     const key = qs.key ? decodeURIComponent(qs.key) : null;
     if (!key) return err('key query parameter is required');
+    // Only event media, and only for members of that event
+    const m = key.match(/^events\/([^/]+)\//);
+    if (!m) return err('Forbidden', 403);
+    if (m[1] !== 'draft') {
+      const member = await db.get(process.env.MEMBERS_TABLE, { eventId: m[1], userId });
+      if (!member.Item) return err('Forbidden', 403);
+    }
     const url = await getSignedUrl(s3, new GetObjectCommand({ Bucket: BUCKET, Key: key }), { expiresIn: 3600 });
     return ok({ url, expiresIn: 3600 });
   }

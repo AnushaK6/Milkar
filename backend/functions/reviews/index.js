@@ -39,6 +39,7 @@ exports.handler = async (event) => {
         followUpDeadline,
         followUpPeopleNeeded,
         followUpPriority,
+        kudosNote,
       } = body;
 
       if (!['approved', 'needs_fixing'].includes(verdict))
@@ -46,13 +47,15 @@ exports.handler = async (event) => {
 
       if (verdict === 'approved') {
         await db.update(process.env.TASKS_TABLE, { taskId },
-          'SET #status = :s, reviewedBy = :rb, reviewedAt = :ra, kudos = :k',
-          { ':s': 'approved', ':rb': userId, ':ra': new Date().toISOString(), ':k': true },
+          'SET #status = :s, reviewedBy = :rb, reviewedAt = :ra, kudos = :k, kudosTo = :kt, kudosNote = :kn',
+          { ':s': 'approved', ':rb': userId, ':ra': new Date().toISOString(), ':k': true,
+            ':kt': task.claimedBy || [], ':kn': String(kudosNote || '').slice(0, 280) },
           { '#status': 'status' }
         );
         for (const claimerId of task.claimedBy || []) {
           await storeNotification(claimerId, eventId, 'TASK_APPROVED',
-            `"${task.title}" was approved! You earned kudos 🎉`, { taskId });
+            `"${task.title}" was approved! You earned kudos 🎉${kudosNote ? ` — "${String(kudosNote).slice(0, 80)}"` : ''}`,
+            { taskId, actorId: userId });
           await db.update(process.env.USERS_TABLE, { userId: claimerId },
             'SET kudosCount = if_not_exists(kudosCount, :zero) + :one',
             { ':zero': 0, ':one': 1 }, {}
@@ -70,7 +73,7 @@ exports.handler = async (event) => {
       const fuPriority = followUpPriority || task.priority;
 
       const languages = await getEventLanguages(eventId);
-      const translations = await translateForLanguages({ title: fuTitle, description: fuDesc }, languages);
+      const translations = await translateForLanguages({ title: fuTitle, description: fuDesc }, languages, task.sourceLanguage);
 
       const ev = await db.get(process.env.EVENTS_TABLE, { eventId });
       const ttl = ev.Item?.date
@@ -88,7 +91,7 @@ exports.handler = async (event) => {
         status: 'open', claimedCount: 0, claimedBy: [],
         createdBy: userId, parentTaskId: taskId, isFollowUp: true,
         createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
-        translations, editHistory: [], ttl,
+        translations, sourceLanguage: task.sourceLanguage, editHistory: [], ttl,
       });
 
       await db.update(process.env.TASKS_TABLE, { taskId },
@@ -101,7 +104,7 @@ exports.handler = async (event) => {
       for (const claimerId of task.claimedBy || []) {
         await storeNotification(claimerId, eventId, 'NEEDS_FIXING',
           `"${task.title}" needs fixing: ${reason || 'please check'}`,
-          { taskId, followUpTaskId: fuId });
+          { taskId, followUpTaskId: fuId, actorId: userId });
       }
       return ok({ message: 'Follow-up task created', followUpTaskId: fuId });
     }

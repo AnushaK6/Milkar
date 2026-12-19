@@ -1,5 +1,6 @@
 const { v4: uuidv4 } = require('uuid');
-const { db, ok, err, getUserId, storeNotification, sendEmail, getEventLanguages, translateForLanguages } = require('/opt/nodejs/utils');
+const { db, ok, err, getUserId, storeNotification, sendEmail, runBudgeted } = require('/opt/nodejs/utils');
+const { listEventTasks, listEventMembers, listEventExpenses, buildMemberSummary } = require('/opt/nodejs/summary');
 
 const ROLES = { CREATOR: 'creator', ADMIN: 'admin', MEMBER: 'member' };
 
@@ -91,7 +92,12 @@ exports.handler = async (event) => {
       });
       if (!result.Items?.length) return err('Invalid invite code', 404);
       const ev = result.Items[0];
-      return ok({ eventId: ev.eventId, name: ev.name, date: ev.date, place: ev.place });
+      const mine = await db.get(process.env.MEMBERS_TABLE, { eventId: ev.eventId, userId });
+      return ok({
+        eventId: ev.eventId, name: ev.name, date: ev.date, place: ev.place,
+        startDate: ev.startDate, endDate: ev.endDate, description: ev.description,
+        status: ev.status, memberStatus: mine.Item?.status || null, role: mine.Item?.role || null,
+      });
     }
 
     const eventId = params.eventId;
@@ -110,9 +116,10 @@ exports.handler = async (event) => {
     if (method === 'PUT') {
       await assertRole(eventId, userId, ROLES.CREATOR, ROLES.ADMIN);
       const body = JSON.parse(event.body || '{}');
-      const allowed = ['name', 'date', 'startDate', 'endDate', 'place', 'description'];
+      const allowed = ['name', 'date', 'startDate', 'endDate', 'place', 'description', 'budget'];
       const updates = {};
       for (const k of allowed) if (body[k] !== undefined) updates[k] = body[k];
+      if (updates.budget !== undefined) updates.budget = updates.budget === '' || updates.budget === null ? null : Math.max(0, Number(updates.budget) || 0);
       // keep the legacy expiry-oriented date field aligned with the range end
       if (updates.endDate || updates.startDate) {
         updates.date = updates.endDate || updates.startDate ||
@@ -137,32 +144,74 @@ exports.handler = async (event) => {
       return ok({ message: 'Event deleted' });
     }
 
-    // POST /events/:eventId/end
+    // POST /events/:eventId/end — creator only. Ends the event, writes each
+    // member's thank-you note from their real record, and reminds anyone with
+    // unsettled expenses.
     if (method === 'POST' && path === `/events/${eventId}/end`) {
-      await assertRole(eventId, userId, ROLES.CREATOR, ROLES.ADMIN);
-      const endDate = new Date().toISOString();
-      const evItem = (await db.get(process.env.EVENTS_TABLE, { eventId })).Item || {};
-      const ttlSeconds = Math.floor(new Date(effectiveEndDate(evItem) || endDate).getTime() / 1000) + 180 * 24 * 3600;
+      await assertRole(eventId, userId, ROLES.CREATOR);
+      const evItem = (await db.get(process.env.EVENTS_TABLE, { eventId })).Item;
+      if (!evItem) return err('Event not found', 404);
+      if (evItem.status === 'ended') return err('Event has already ended');
+      const endedAt = new Date().toISOString();
 
       await db.update(
         process.env.EVENTS_TABLE, { eventId },
-        'SET #status = :s, #endedAt = :e',
-        { ':s': 'ended', ':e': endDate },
+        'SET #status = :s, #endedAt = :e, endedBy = :b',
+        { ':s': 'ended', ':e': endedAt, ':b': userId },
         { '#status': 'status', '#endedAt': 'endedAt' }
       );
 
-      // Notify all members
-      const members = await db.query({
-        TableName: process.env.MEMBERS_TABLE,
-        KeyConditionExpression: 'eventId = :eid',
-        ExpressionAttributeValues: { ':eid': eventId },
-      });
-      for (const m of members.Items || []) {
+      const [tasks, members, expenses] = await Promise.all([
+        listEventTasks(eventId), listEventMembers(eventId), listEventExpenses(eventId),
+      ]);
+      const event = { ...evItem, status: 'ended', endedAt };
+
+      let notesWritten = 0;
+      await runBudgeted(members.map((m) => async () => {
+        const user = (await db.get(process.env.USERS_TABLE, { userId: m.userId })).Item || {};
+        const summary = await buildMemberSummary({ event, member: m, user, tasks });
+        await db.update(process.env.MEMBERS_TABLE, { eventId, userId: m.userId },
+          'SET summary = :s', { ':s': JSON.parse(JSON.stringify(summary)) }, {});
+        notesWritten += 1;
+
+        const headline = summary.tasksCompleted
+          ? `You finished ${summary.tasksCompleted} task${summary.tasksCompleted === 1 ? '' : 's'} and received ${summary.kudosReceived} kudos.`
+          : 'Thanks for being part of it.';
         await storeNotification(m.userId, eventId, 'EVENT_ENDED',
-          'The event has ended. Check your summary!',
-          { eventId, eventEndDate: endDate, ttl: ttlSeconds });
+          `🎉 "${evItem.name}" has ended. ${headline} Tap to read your thank-you note.`,
+          { eventId, summary: true });
+
+        if (user.email && user.notifPrefs?.emailEnabled !== false) {
+          await sendEmail(user.email, `Thank you for ${evItem.name}!`,
+            `<p>${summary.thankYouNote}</p>${summary.thankYouNoteOriginal ? `<p style="color:#888">${summary.thankYouNoteOriginal}</p>` : ''}<p>— Milkar</p>`);
+        }
+      }), { concurrency: 5, budgetMs: 20000 });
+
+      // Unsettled money: remind whoever is owed, and the admins who pay back
+      const unsettled = expenses.filter((e) => ['approved', 'approved_different', 'pending'].includes(e.status) && ((e.amountSpent || 0) > 0 || (e.advanceGiven || 0) > 0));
+      if (unsettled.length) {
+        const owed = {}; const holding = {};
+        for (const e of unsettled) {
+          const bal = (e.amountSpent || 0) - (e.advanceGiven || 0);
+          if (bal > 0) owed[e.requestedBy] = (owed[e.requestedBy] || 0) + bal;
+          if (bal < 0) holding[e.requestedBy] = (holding[e.requestedBy] || 0) - bal;
+        }
+        for (const [uid, amt] of Object.entries(owed)) {
+          await storeNotification(uid, eventId, 'SETTLE_REMINDER',
+            `₹${amt} you spent for "${evItem.name}" isn't paid back yet — it's tracked in the Money tab.`, { eventId });
+        }
+        for (const [uid, amt] of Object.entries(holding)) {
+          await storeNotification(uid, eventId, 'SETTLE_REMINDER',
+            `You still hold ₹${amt} of unused advance for "${evItem.name}" — please log your spend or return it.`, { eventId });
+        }
+        const total = Object.values(owed).reduce((a, b) => a + b, 0);
+        for (const m of members.filter((x) => [ROLES.CREATOR, ROLES.ADMIN].includes(x.role))) {
+          await storeNotification(m.userId, eventId, 'SETTLE_REMINDER',
+            `₹${total} across ${Object.keys(owed).length} people is still to be paid back for "${evItem.name}".`, { eventId });
+        }
       }
-      return ok({ message: 'Event ended', endedAt: endDate });
+
+      return ok({ message: 'Event ended', endedAt, notesWritten, members: members.length });
     }
 
     // POST /events/:eventId/invite — invite people by email (alongside the share code)
@@ -289,6 +338,7 @@ exports.handler = async (event) => {
       const ev = await db.get(process.env.EVENTS_TABLE, { eventId });
       if (!ev.Item) return err('Event not found', 404);
 
+      if (ev.Item.status === 'ended') return err('This event has ended');
       const existing = await db.get(process.env.MEMBERS_TABLE, { eventId, userId });
       if (existing.Item) {
         if (existing.Item.status === 'approved') return ok({ message: 'Already a member', role: existing.Item.role });

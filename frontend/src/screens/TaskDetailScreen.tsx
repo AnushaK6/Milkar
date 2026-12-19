@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Phone, CheckCircle, XCircle, MessageCircle, DollarSign, ChevronDown, ChevronUp, Pencil } from 'lucide-react';
+import { ArrowLeft, Phone, CheckCircle, XCircle, MessageCircle, DollarSign, ChevronDown, ChevronUp, Pencil, Users, Minus, Plus, Send, HandHelping } from 'lucide-react';
 import { formatDistanceToNow, format } from 'date-fns';
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
@@ -11,7 +11,10 @@ import { PriorityBadge } from '../components/PriorityBadge';
 import { StatusBadge } from '../components/StatusBadge';
 import { MediaPreview } from '../components/MediaPreview';
 import { AttachmentPicker, type Attachment } from '../components/AttachmentPicker';
-import { processMedia } from '../lib/uploads';
+import { processMedia, toApiAttachments } from '../lib/uploads';
+import { ListenButton } from '../components/ListenButton';
+import { ExpenseCard } from '../components/ExpenseCard';
+import { Translated } from '../components/Translated';
 import { toLocalInputValue, fromLocalInputValue } from '../lib/datetime';
 import toast from 'react-hot-toast';
 
@@ -19,7 +22,7 @@ export function TaskDetailScreen() {
   const { taskId } = useParams<{ taskId: string }>();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { displayField } = useLanguage();
+  const { displayField, originalField, t } = useLanguage();
   const queryClient = useQueryClient(); void queryClient;
 
   // comment state
@@ -32,6 +35,14 @@ export function TaskDetailScreen() {
   const [showProof, setShowProof] = useState(false);
   const [proofNote, setProofNote] = useState('');
   const [proofAttachments, setProofAttachments] = useState<Attachment[]>([]);
+
+  // request-more-help state
+  const [showHelp, setShowHelp] = useState(false);
+  const [helpCount, setHelpCount] = useState(1);
+  const [helpReason, setHelpReason] = useState('');
+
+  // review state
+  const [kudosNote, setKudosNote] = useState('');
 
   // expense state
   const [showExpenseForm, setShowExpenseForm] = useState(false);
@@ -59,8 +70,8 @@ export function TaskDetailScreen() {
   const [fixPriority, setFixPriority] = useState<Priority>('medium');
 
   const { data: task, refetch } = useQuery({ queryKey: ['task', taskId], queryFn: () => api.get<Task>(`/tasks/${taskId}`) });
-  const { data: comments = [], refetch: refetchComments } = useQuery({ queryKey: ['comments', taskId], queryFn: () => api.get<Comment[]>(`/tasks/${taskId}/comments`) });
-  const { data: expenses = [] } = useQuery({ queryKey: ['expenses', taskId], queryFn: () => api.get<Expense[]>(`/tasks/${taskId}/expenses`), enabled: !!task });
+  const { data: comments = [], refetch: refetchComments } = useQuery({ queryKey: ['comments', taskId], queryFn: () => api.get<Comment[]>(`/tasks/${taskId}/comments`), refetchInterval: 20000 });
+  const { data: expenses = [], refetch: refetchExpenses } = useQuery({ queryKey: ['expenses', taskId], queryFn: () => api.get<Expense[]>(`/tasks/${taskId}/expenses`), enabled: !!task });
   const { data: members = [] } = useQuery({ queryKey: ['members', task?.eventId], queryFn: () => api.get<Member[]>(`/events/${task!.eventId}/members`), enabled: !!task?.eventId });
 
   const myId = user?.userId;
@@ -87,6 +98,11 @@ export function TaskDetailScreen() {
 
   // ── Mutations ──────────────────────────────────────────────────────────────
   const claimM = useMutation({ mutationFn: () => api.post(`/tasks/${taskId}/claim`), onSuccess: () => { toast.success("You're on it!"); refetch(); }, onError: (e: Error) => toast.error(e.message) });
+  const helpM = useMutation({
+    mutationFn: () => api.post(`/tasks/${taskId}/request-help`, { additionalPeople: helpCount, reason: helpReason.trim() }),
+    onSuccess: () => { toast.success(`Asked for ${helpCount} more — the task is back in Needs people`); setShowHelp(false); setHelpReason(''); setHelpCount(1); refetch(); },
+    onError: (e: Error) => toast.error(e.message),
+  });
   const releaseM = useMutation({ mutationFn: () => api.post(`/tasks/${taskId}/release`), onSuccess: () => { toast.success('Spot freed up'); refetch(); }, onError: (e: Error) => toast.error(e.message) });
 
   const doneM = useMutation({
@@ -113,13 +129,13 @@ export function TaskDetailScreen() {
   });
 
   const reviewM = useMutation({
-    mutationFn: (p: { verdict: 'approved' | 'needs_fixing'; reason?: string; followUpTitle?: string; followUpDescription?: string; followUpDeadline?: string; followUpPeopleNeeded?: number; followUpPriority?: Priority }) => api.post(`/tasks/${taskId}/review`, p),
+    mutationFn: (p: { verdict: 'approved' | 'needs_fixing'; reason?: string; kudosNote?: string; followUpTitle?: string; followUpDescription?: string; followUpDeadline?: string; followUpPeopleNeeded?: number; followUpPriority?: Priority }) => api.post(`/tasks/${taskId}/review`, p),
     onSuccess: (_d, p) => { toast.success(p.verdict === 'approved' ? 'Approved with kudos! 🎉' : 'Follow-up task created'); setShowFixForm(false); refetch(); },
     onError: (e: Error) => toast.error(e.message),
   });
 
   const commentM = useMutation({
-    mutationFn: () => api.post(`/tasks/${taskId}/comments`, { text: comment, attachments: commentAttachments.map((a) => ({ fileUrl: a.fileUrl, fileName: a.fileName, kind: a.kind })) }),
+    mutationFn: () => api.post(`/tasks/${taskId}/comments`, { text: comment.trim(), attachments: toApiAttachments(commentAttachments) }),
     onSuccess: () => { setComment(''); setCommentAttachments([]); refetchComments(); },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -135,7 +151,7 @@ export function TaskDetailScreen() {
   });
   const expenseM = useMutation({
     mutationFn: () => api.post(`/tasks/${taskId}/expenses`, { amount: Number(expenseAmount), reason: expenseReason }),
-    onSuccess: () => { toast.success('Expense requested'); setShowExpenseForm(false); setExpenseAmount(''); setExpenseReason(''); },
+    onSuccess: () => { toast.success('Request sent to the poster and admins'); setShowExpenseForm(false); setExpenseAmount(''); setExpenseReason(''); refetchExpenses(); },
     onError: (e: Error) => toast.error(e.message),
   });
 
@@ -149,36 +165,56 @@ export function TaskDetailScreen() {
       <div className={`text-white px-4 pt-12 pb-4 ${isLate ? 'bg-red-600' : 'bg-indigo-600'}`}>
         <div className="flex items-center gap-3 mb-3">
           <button onClick={() => navigate(-1)} className="p-1"><ArrowLeft size={20} /></button>
-          <h1 className="text-lg font-bold flex-1 leading-tight">{displayField(task, 'title')}</h1>
+          <div className="flex-1 min-w-0">
+            <h1 className="text-lg font-bold leading-tight">{displayField(task, 'title')}</h1>
+            {originalField(task, 'title') && <p className="text-xs text-white/70 mt-0.5">{t('original')}: {originalField(task, 'title')}</p>}
+          </div>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <PriorityBadge priority={task.priority} />
           <StatusBadge status={task.status} />
           {isLate && <span className="text-xs bg-red-500 px-2 py-0.5 rounded-full">LATE</span>}
           {task.isFollowUp && <span className="text-xs bg-orange-400 px-2 py-0.5 rounded-full">Follow-up</span>}
+          <span className="flex-1" />
+          <ListenButton text={[displayField(task, 'title'), displayField(task, 'description')].filter(Boolean).join('. ')} />
         </div>
       </div>
 
       <div className="px-4 py-4 space-y-4">
         {/* Core details */}
         <div className="bg-white rounded-xl p-4 space-y-3">
-          {task.displayDescription && <p className="text-gray-700">{displayField(task, 'description')}</p>}
-          {task.description && task.description !== task.displayDescription && (
-            <p className="text-xs text-gray-400 italic">{task.description}</p>
+          {task.description && <p className="text-gray-700 whitespace-pre-line">{displayField(task, 'description')}</p>}
+          {originalField(task, 'description') && (
+            <p className="text-xs text-gray-400 border-l-2 border-gray-200 pl-2"><span className="uppercase tracking-wide text-[10px] font-semibold mr-1">{t('original')}:</span>{originalField(task, 'description')}</p>
           )}
           <div className="grid grid-cols-2 gap-3 text-sm">
-            {task.deadline && <div><p className="text-xs text-gray-500">Deadline</p><p className={`font-medium ${isLate ? 'text-red-600' : 'text-gray-900'}`}>{format(new Date(task.deadline), 'dd MMM, h:mm a')}</p></div>}
-            {task.location && <div><p className="text-xs text-gray-500">Location</p><p className="font-medium text-gray-900">{task.location}</p></div>}
-            <div><p className="text-xs text-gray-500">People needed</p><p className="font-medium text-gray-900">{task.claimedCount} of {task.peopleNeeded} filled</p></div>
-            <div><p className="text-xs text-gray-500">Proof required</p><p className="font-medium text-gray-900 capitalize">{task.proofType}</p></div>
+            {task.deadline && <div><p className="text-xs text-gray-500">{t('deadline')}</p><p className={`font-medium ${isLate ? 'text-red-600' : 'text-gray-900'}`}>{format(new Date(task.deadline), 'dd MMM, h:mm a')}</p></div>}
+            {task.location && <div><p className="text-xs text-gray-500">{t('location')}</p><p className="font-medium text-gray-900">{task.location}</p></div>}
+            <div>
+              <p className="text-xs text-gray-500">{t('peopleNeeded')}</p>
+              <p className="font-medium text-gray-900">{task.claimedCount} / {task.peopleNeeded} {t('filled')}</p>
+              <div className="mt-1 h-1.5 rounded-full bg-gray-100 overflow-hidden"><div className={`h-full rounded-full ${task.claimedCount >= task.peopleNeeded ? 'bg-green-500' : 'bg-orange-400'}`} style={{ width: `${Math.min(100, (task.claimedCount / Math.max(1, task.peopleNeeded)) * 100)}%` }} /></div>
+            </div>
+            <div><p className="text-xs text-gray-500">{t('proofRequired')}</p><p className="font-medium text-gray-900 capitalize">{task.proofType}</p></div>
           </div>
-          {task.helpRequest && <div className="bg-orange-50 border border-orange-200 rounded-lg p-3"><p className="text-sm font-medium text-orange-700">Help requested</p><p className="text-xs text-orange-600">{task.helpRequest.reason}</p></div>}
+          {task.helpRequest && !task.helpRequest.fulfilledAt && (
+            <div className="bg-orange-50 border border-orange-200 rounded-lg p-3 flex gap-2.5">
+              <HandHelping size={18} className="text-orange-500 flex-shrink-0 mt-0.5" />
+              <div>
+                <p className="text-sm font-medium text-orange-700">{t('helpRequested')} · +{task.helpRequest.additionalPeople}</p>
+                <p className="text-xs text-orange-600">
+                  {memberMap[task.helpRequest.requestedBy]?.name || 'Someone'}{task.helpRequest.requestedAt ? ` · ${formatDistanceToNow(new Date(task.helpRequest.requestedAt), { addSuffix: true })}` : ''}
+                  {task.helpRequest.reason ? ` — “${task.helpRequest.reason}”` : ''}
+                </p>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* People */}
         {task.claimedBy && task.claimedBy.length > 0 && (
           <div className="bg-white rounded-xl p-4">
-            <h3 className="text-sm font-semibold text-gray-700 mb-3">People on this task</h3>
+            <h3 className="text-sm font-semibold text-gray-700 mb-3">{t('peopleOnTask')}</h3>
             <div className="space-y-2">
               {task.claimedBy.map((uid) => { const m = memberMap[uid]; return (
                 <div key={uid} className="flex items-center justify-between">
@@ -196,21 +232,41 @@ export function TaskDetailScreen() {
         {/* Actions */}
         <div className="space-y-2">
           {(task.status === 'open' || task.status === 'help_requested' || (task.status === 'claimed' && task.claimedCount < task.peopleNeeded)) && !isClaimer && (
-            <button onClick={() => claimM.mutate()} disabled={claimM.isPending} className="btn-primary w-full">{claimM.isPending ? 'Claiming...' : "I'll take this task"}</button>
+            <button onClick={() => claimM.mutate()} disabled={claimM.isPending} className="btn-primary w-full">{claimM.isPending ? '…' : t('takeTask')}</button>
           )}
-          {isClaimer && (task.status === 'claimed' || task.status === 'help_requested') && (<>
-            <button onClick={() => releaseM.mutate()} className="w-full border border-red-200 text-red-600 rounded-xl py-3 font-medium hover:bg-red-50">I can't do this — free up my spot</button>
-            <button onClick={() => setShowProof(true)} className="btn-primary w-full">Mark as done</button>
-            <button onClick={() => setShowExpenseForm(!showExpenseForm)} className="w-full border border-gray-200 text-gray-600 rounded-xl py-3 font-medium flex items-center justify-center gap-2"><DollarSign size={16} /> Need money for this task</button>
+          {isClaimer && ['claimed', 'help_requested', 'escalated'].includes(task.status) && (<>
+            <button onClick={() => setShowProof(true)} className="btn-primary w-full">{t('markDone')}</button>
+            <div className="grid grid-cols-2 gap-2">
+              <button onClick={() => setShowHelp((v) => !v)} className={`rounded-xl py-3 font-medium flex items-center justify-center gap-2 text-sm border transition-colors ${showHelp ? 'bg-orange-500 text-white border-orange-500' : 'border-orange-200 text-orange-600 bg-white hover:bg-orange-50'}`}><Users size={16} /> {t('requestHelp')}</button>
+              <button onClick={() => setShowExpenseForm(!showExpenseForm)} className="rounded-xl py-3 font-medium flex items-center justify-center gap-2 text-sm border border-gray-200 text-gray-600 bg-white hover:bg-gray-50"><DollarSign size={16} /> {t('needMoney')}</button>
+            </div>
+            {showHelp && (
+              <div className="bg-white border border-orange-200 rounded-xl p-4 space-y-3 shadow-sm">
+                <p className="text-xs text-gray-500">{t('requestHelpHint')}</p>
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-medium text-gray-700">{t('howManyMore')}</span>
+                  <div className="flex items-center gap-3">
+                    <button type="button" onClick={() => setHelpCount((n) => Math.max(1, n - 1))} className="w-9 h-9 rounded-full border border-gray-200 flex items-center justify-center text-gray-600 hover:bg-gray-50"><Minus size={14} /></button>
+                    <span className="text-xl font-bold w-6 text-center tabular-nums">{helpCount}</span>
+                    <button type="button" onClick={() => setHelpCount((n) => Math.min(20, n + 1))} className="w-9 h-9 rounded-full border border-gray-200 flex items-center justify-center text-gray-600 hover:bg-gray-50"><Plus size={14} /></button>
+                  </div>
+                </div>
+                <p className="text-xs text-gray-400 -mt-1">{task.peopleNeeded} → {task.peopleNeeded + helpCount} people</p>
+                <textarea className="input resize-none h-16" placeholder={t('whyHelp')} value={helpReason} onChange={(e) => setHelpReason(e.target.value)} />
+                <button onClick={() => helpM.mutate()} disabled={helpM.isPending} className="w-full bg-orange-500 hover:bg-orange-600 text-white rounded-xl py-3 font-medium disabled:opacity-50">{helpM.isPending ? '…' : `${t('sendHelpRequest')} (+${helpCount})`}</button>
+              </div>
+            )}
+            <button onClick={() => releaseM.mutate()} className="w-full text-red-500 text-sm py-2 hover:underline">{t('cantDo')}</button>
           </>)}
 
           {/* Review — with editable follow-up form */}
           {isApprover && task.status === 'done' && (
             <div className="space-y-2">
-              <p className="text-sm text-gray-600 text-center font-medium">Review this task</p>
+              <p className="text-sm text-gray-600 text-center font-medium">{t('reviewTask')}</p>
+              <input className="input" placeholder={t('kudosNote')} value={kudosNote} onChange={(e) => setKudosNote(e.target.value)} maxLength={280} />
               <div className="flex gap-2">
-                <button onClick={() => reviewM.mutate({ verdict: 'approved' })} disabled={reviewM.isPending} className="flex-1 bg-green-600 text-white rounded-xl py-3 font-medium flex items-center justify-center gap-2"><CheckCircle size={16} /> Looks good 👍</button>
-                <button onClick={openFixForm} className="flex-1 bg-red-600 text-white rounded-xl py-3 font-medium flex items-center justify-center gap-2"><XCircle size={16} /> Needs fixing</button>
+                <button onClick={() => reviewM.mutate({ verdict: 'approved', kudosNote: kudosNote.trim() || undefined })} disabled={reviewM.isPending} className="flex-1 bg-green-600 text-white rounded-xl py-3 font-medium flex items-center justify-center gap-2"><CheckCircle size={16} /> {t('looksGood')} 👍</button>
+                <button onClick={openFixForm} className="flex-1 bg-red-600 text-white rounded-xl py-3 font-medium flex items-center justify-center gap-2"><XCircle size={16} /> {t('needsFixing')}</button>
               </div>
               {showFixForm && (
                 <div className="bg-red-50 border border-red-200 rounded-xl p-4 space-y-3">
@@ -263,7 +319,8 @@ export function TaskDetailScreen() {
           <div className="bg-white rounded-xl p-4 space-y-3">
             <h3 className="text-sm font-semibold">Add proof</h3>
             <textarea className="input resize-none h-20" placeholder="Add a note about what you did..." value={proofNote} onChange={(e) => setProofNote(e.target.value)} />
-            <AttachmentPicker eventId={task.eventId} taskId={task.taskId} value={proofAttachments} onChange={setProofAttachments} />
+            <AttachmentPicker eventId={task.eventId} taskId={task.taskId} value={proofAttachments} onChange={setProofAttachments}
+              onTranscript={(tx) => setProofNote((n) => (n ? `${n} ${tx}` : tx))} />
             <button onClick={() => doneM.mutate()} disabled={doneM.isPending} className="btn-primary w-full">{doneM.isPending ? 'Submitting…' : 'Submit as done'}</button>
           </div>
         )}
@@ -274,7 +331,7 @@ export function TaskDetailScreen() {
             <h3 className="text-sm font-semibold">Request money</h3>
             <input className="input" type="number" placeholder="Amount (₹)" value={expenseAmount} onChange={(e) => setExpenseAmount(e.target.value)} />
             <input className="input" placeholder="Reason" value={expenseReason} onChange={(e) => setExpenseReason(e.target.value)} />
-            <button onClick={() => expenseM.mutate()} className="btn-primary w-full">Send request</button>
+            <button onClick={() => expenseM.mutate()} disabled={expenseM.isPending || !(Number(expenseAmount) > 0) || !expenseReason.trim()} className="btn-primary w-full">Send request</button>
           </div>
         )}
 
@@ -282,6 +339,9 @@ export function TaskDetailScreen() {
         {task.proof && (task.status === 'done' || task.status === 'approved') && (
           <div className="bg-white rounded-xl p-4 space-y-2">
             <h3 className="text-sm font-semibold">Completion proof</h3>
+            {task.status === 'approved' && task.kudos && (
+              <p className="text-sm bg-green-50 text-green-700 rounded-lg px-3 py-2">🎉 Kudos{task.kudosNote ? ` — “${task.kudosNote}”` : ''}</p>
+            )}
             {task.proof.note && <p className="text-sm text-gray-700">{task.proof.note}</p>}
             {task.proof.photoUrl && (isApprover || !task.photoFlagged) && <MediaPreview fileUrl={task.proof.photoUrl} kind="image" fileName="Proof photo" className="mt-1" />}
             {task.photoFlagged && !isApprover && <p className="text-xs text-orange-600">Photo pending admin review</p>}
@@ -292,13 +352,11 @@ export function TaskDetailScreen() {
 
         {/* Expenses */}
         {expenses.length > 0 && (
-          <div className="bg-white rounded-xl p-4">
-            <h3 className="text-sm font-semibold mb-2">Expenses</h3>
+          <div className="space-y-2">
+            <h3 className="text-sm font-semibold text-gray-700 px-1">Money</h3>
             {expenses.map((exp) => (
-              <div key={exp.expenseId} className="flex items-center justify-between py-2 border-b last:border-0">
-                <div><p className="text-sm">{exp.reason}</p><p className="text-xs text-gray-500">₹{exp.amount}</p></div>
-                <span className={`text-xs px-2 py-0.5 rounded-full ${exp.status === 'settled' ? 'bg-green-100 text-green-700' : exp.status === 'approved' || exp.status === 'approved_different' ? 'bg-blue-100 text-blue-700' : exp.status === 'declined' ? 'bg-red-100 text-red-700' : 'bg-yellow-100 text-yellow-700'}`}>{exp.status}</span>
-              </div>
+              <ExpenseCard key={exp.expenseId} expense={exp} myUserId={myId} canApprove={isApprover}
+                nameOf={(id) => (id === myId ? 'You' : memberMap[id]?.name || 'Member')} onChanged={refetchExpenses} />
             ))}
           </div>
         )}
@@ -321,7 +379,7 @@ export function TaskDetailScreen() {
 
         {/* Comments */}
         <div className="bg-white rounded-xl p-4">
-          <h3 className="text-sm font-semibold mb-3 flex items-center gap-2"><MessageCircle size={16} /> Comments ({comments.length})</h3>
+          <h3 className="text-sm font-semibold mb-3 flex items-center gap-2"><MessageCircle size={16} /> {t('comments')} ({comments.length})</h3>
           <div className="space-y-3 mb-4">
             {comments.map((c) => {
               const mine = c.userId === myId;
@@ -341,9 +399,12 @@ export function TaskDetailScreen() {
                       </div>
                     ) : (
                       <>
-                        <p className="text-sm text-gray-700 mt-0.5">{c.text}</p>
+                        {c.text && <p className="text-sm text-gray-700 mt-0.5"><Translated original={c.text} translated={c.displayText} /></p>}
                         {(c.attachments || []).map((a, i) => (
-                          <div key={i} className="mt-2 w-32"><MediaPreview fileUrl={a.fileUrl} kind={a.kind === 'voice' ? 'audio' : a.kind === 'proof' ? 'image' : 'file'} fileName={a.fileName} /></div>
+                          <div key={i} className={`mt-2 ${a.kind === 'voice' ? 'max-w-xs' : a.kind === 'proof' ? 'w-40' : ''}`}>
+                            <MediaPreview fileUrl={a.fileUrl} kind={a.kind === 'voice' ? 'audio' : a.kind === 'proof' ? 'image' : 'file'} fileName={a.fileName} />
+                            {a.kind === 'voice' && a.transcript && a.transcript !== c.text && <p className="text-xs text-gray-400 mt-1 italic">“{a.transcript}”</p>}
+                          </div>
                         ))}
                         {(mine || isApprover) && (
                           <div className="flex gap-3 mt-1">
@@ -359,11 +420,13 @@ export function TaskDetailScreen() {
             })}
           </div>
           <div className="flex gap-2">
-            <input className="input flex-1" placeholder="Add a comment..." value={comment} onChange={(e) => setComment(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && comment.trim()) commentM.mutate(); }} />
-            <button onClick={() => comment.trim() && commentM.mutate()} className="bg-indigo-600 text-white px-4 rounded-xl">Post</button>
+            <input className="input flex-1" placeholder={t('addComment')} value={comment} onChange={(e) => setComment(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && (comment.trim() || commentAttachments.length) && !commentM.isPending) commentM.mutate(); }} />
+            <button onClick={() => (comment.trim() || commentAttachments.length) && commentM.mutate()} disabled={commentM.isPending || (!comment.trim() && !commentAttachments.length)}
+              className="bg-indigo-600 text-white px-4 rounded-xl disabled:opacity-40 flex items-center gap-1.5 text-sm font-medium"><Send size={14} />{t('post')}</button>
           </div>
           <div className="mt-2">
-            <AttachmentPicker compact eventId={task.eventId} taskId={taskId} value={commentAttachments} onChange={setCommentAttachments} />
+            <AttachmentPicker compact eventId={task.eventId} taskId={taskId} value={commentAttachments} onChange={setCommentAttachments}
+              onTranscript={(tx) => setComment((c) => (c ? `${c} ${tx}` : tx))} />
           </div>
         </div>
       </div>

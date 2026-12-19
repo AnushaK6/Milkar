@@ -10,10 +10,11 @@ const s3 = new S3Client({ region: process.env.REGION });
 const BUCKET = process.env.MEDIA_BUCKET;
 
 // Polly only supports Hindi and Indian English for Indian languages
+// (Kajal is bilingual and neural; Raveena is standard-engine only.)
 const POLLY_SUPPORTED = {
   'hi': { VoiceId: 'Kajal', LanguageCode: 'hi-IN' },
-  'en': { VoiceId: 'Raveena', LanguageCode: 'en-IN' },
-  'en-IN': { VoiceId: 'Raveena', LanguageCode: 'en-IN' },
+  'en': { VoiceId: 'Kajal', LanguageCode: 'en-IN' },
+  'en-IN': { VoiceId: 'Kajal', LanguageCode: 'en-IN' },
 };
 
 exports.handler = async (event) => {
@@ -84,10 +85,12 @@ exports.handler = async (event) => {
     const { text, language } = body;
     if (!text) return err('text is required');
 
-    const voice = POLLY_SUPPORTED[language] || POLLY_SUPPORTED['en'];
+    const voice = POLLY_SUPPORTED[language];
+    // Other languages use the phone's built-in speech synthesis instead
+    if (!voice) return ok({ audioUrl: null, fallback: 'browser' });
 
     const result = await polly.send(new SynthesizeSpeechCommand({
-      Text: text,
+      Text: String(text).slice(0, 2500),
       OutputFormat: 'mp3',
       VoiceId: voice.VoiceId,
       LanguageCode: voice.LanguageCode,
@@ -95,7 +98,7 @@ exports.handler = async (event) => {
     }));
 
     // Save audio to S3 and return presigned URL
-    const key = `audio/${userId}-${Date.now()}.mp3`;
+    const key = `events/tts/${userId}-${Date.now()}.mp3`; // under events/ so lifecycle expiry applies
     const audioBytes = await result.AudioStream.transformToByteArray();
     await s3.send(new PutObjectCommand({
       Bucket: BUCKET,

@@ -20,7 +20,7 @@ export async function uploadAttachment(
   const put = await fetch(meta.uploadUrl, {
     method: 'PUT', headers: { 'Content-Type': contentType }, body: blob,
   });
-  if (!put.ok) throw new Error('Upload failed');
+  if (!put.ok) throw new Error(`Upload failed (${put.status})`);
   return meta;
 }
 
@@ -55,3 +55,7 @@ export function transcribeLanguageCode(lang?: string): string {
   };
   return map[lang || 'en'] || 'en-IN';
 }
+
+/** Strip client-only fields (local previews) before sending attachments to the API. */
+export const toApiAttachments = (list: Array<{ fileUrl: string; fileName: string; kind: string; transcript?: string }>) =>
+  list.map(({ fileUrl, fileName, kind, transcript }) => ({ fileUrl, fileName, kind, transcript }));

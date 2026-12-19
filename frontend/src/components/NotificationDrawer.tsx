@@ -4,6 +4,8 @@ import { X, Bell } from 'lucide-react';
 import { api } from '../lib/api';
 import type { Notification } from '../lib/types';
 import { formatDistanceToNow } from 'date-fns';
+import { useNavigate } from 'react-router-dom';
+import { useLanguage } from '../contexts/LanguageContext';
 
 interface Props {
   eventId?: string;
@@ -14,6 +16,8 @@ interface Props {
 // reviews and escalations surface without hunting for the Updates tab.
 export function NotificationDrawer({ eventId, onClose }: Props) {
   const [showRead, setShowRead] = useState(true);
+  const navigate = useNavigate();
+  const { pick } = useLanguage();
 
   const { data: notifications = [], refetch } = useQuery({
     queryKey: ['notifications'],
@@ -63,16 +67,21 @@ export function NotificationDrawer({ eventId, onClose }: Props) {
           {visible.map((n) => (
             <button
               key={n.updateId}
-              onClick={() => { if (!n.read) readMutation.mutate(n.updateId); }}
+              onClick={() => {
+                if (!n.read) readMutation.mutate(n.updateId);
+                const taskId = n.metadata?.taskId as string | undefined;
+                if (n.type === 'EVENT_ENDED' && n.eventId) { onClose(); navigate(`/events/${n.eventId}/summary`); }
+                else if (taskId) { onClose(); navigate(`/tasks/${taskId}`); }
+              }}
               className={`w-full text-left rounded-xl p-3 border ${
                 !n.read ? 'border-indigo-200 bg-indigo-50' : 'border-gray-100 bg-white'
               }`}
             >
               <p className={`text-sm ${!n.read ? 'font-medium text-gray-900' : 'text-gray-600'}`}>
-                {n.message || n.text}
+                {pick(n.message || n.text, n.displayMessage).text}
               </p>
               <p className="text-xs text-gray-400 mt-1">
-                {n.type} · {formatDistanceToNow(new Date(n.createdAt), { addSuffix: true })}
+                {n.type.replace(/_/g, ' ').toLowerCase()} · {formatDistanceToNow(new Date(n.createdAt), { addSuffix: true })}
               </p>
             </button>
           ))}

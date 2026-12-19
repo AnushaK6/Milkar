@@ -1,5 +1,15 @@
 const { v4: uuidv4 } = require('uuid');
-const { db, ok, err, getUserId } = require('/opt/nodejs/utils');
+const { db, ok, err, getUserId, translateText, detectLanguage, getUserLanguage, runBudgeted } = require('/opt/nodejs/utils');
+
+// Show each text in the viewer's language (cached per language by translateText).
+const localize = async (items, field, lang, outField, hintOf = () => undefined) => {
+  const out = items.map((i) => ({ ...i, [outField]: i[field] }));
+  await runBudgeted(out.map((i) => async () => {
+    if (!i[field]) return;
+    i[outField] = await translateText(i[field], lang, 'auto', hintOf(i));
+  }), { budgetMs: 7000 });
+  return out;
+};
 
 exports.handler = async (event) => {
   const userId = getUserId(event);
@@ -31,7 +41,9 @@ exports.handler = async (event) => {
     const unique = [...new Map(all.map((n) => [n.updateId, n])).values()];
     unique.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 
-    return ok(unique.slice(0, 50));
+    const lang = await getUserLanguage(userId);
+    const latest = unique.slice(0, 50);
+    return ok(await localize(latest, 'message', lang, 'displayMessage'));
   }
 
   // POST /notifications/:updateId/read
@@ -68,8 +80,11 @@ exports.handler = async (event) => {
     if (!member.Item || member.Item.status !== 'approved') return err('Forbidden', 403);
 
     const body = JSON.parse(event.body || '{}');
-    const { text } = body;
-    if (!text) return err('text is required');
+    const text = String(body.text || '').trim();
+    const attachments = (Array.isArray(body.attachments) ? body.attachments : [])
+      .filter((a) => a && typeof a.fileUrl === 'string').slice(0, 5)
+      .map((a) => ({ fileUrl: a.fileUrl, fileName: a.fileName || '', kind: a.kind || 'file', ...(a.transcript ? { transcript: String(a.transcript).slice(0, 2000) } : {}) }));
+    if (!text && !attachments.length) return err('text or an attachment is required');
 
     const user = await db.get(process.env.USERS_TABLE, { userId });
     const ev = await db.get(process.env.EVENTS_TABLE, { eventId });
@@ -81,7 +96,8 @@ exports.handler = async (event) => {
     const announcement = {
       updateId, eventId,
       type: 'ANNOUNCEMENT',
-      text, userId,
+      text, userId, attachments,
+      lang: detectLanguage(text, user.Item?.preferredLanguage),
       userName: user.Item?.name || 'Unknown',
       pinned: false,
       createdAt: new Date().toISOString(),
@@ -102,7 +118,7 @@ exports.handler = async (event) => {
           userId: m.userId,
           eventId,
           type: 'ANNOUNCEMENT_NOTIFY',
-          message: `${user.Item?.name}: ${text.slice(0, 80)}`,
+          message: `${user.Item?.name}: ${text ? text.slice(0, 80) : 'shared an attachment'}`,
           metadata: { announcementId: updateId },
           read: false,
           createdAt: new Date().toISOString(),
@@ -144,7 +160,8 @@ exports.handler = async (event) => {
       return new Date(b.createdAt) - new Date(a.createdAt);
     });
 
-    return ok(unique);
+    const lang = await getUserLanguage(userId);
+    return ok(await localize(unique, 'text', lang, 'displayText', (a) => a.lang));
   }
 
   // PUT /events/:eventId/announcements/:updateId — edit (author or admins)

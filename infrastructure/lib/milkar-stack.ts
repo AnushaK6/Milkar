@@ -243,6 +243,7 @@ export class MilkarStack extends cdk.Stack {
         'transcribe:StartTranscriptionJob', 'transcribe:GetTranscriptionJob',
         'polly:SynthesizeSpeech',
         'rekognition:DetectFaces',
+        'textract:AnalyzeExpense', // receipt totals (SCP-denied on the Free plan; code falls back)
         'bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream',
       ],
       resources: ['*'],
@@ -275,6 +276,9 @@ export class MilkarStack extends cdk.Stack {
       REGION: this.region,
       NOTIFICATIONS_TOPIC_ARN: notificationsTopic.topicArn,
       SES_FROM_EMAIL: this.node.tryGetContext('sesFromEmail') || 'noreply@example.com',
+      // Optional: contact email for the free MyMemory translation API, which
+      // raises its daily quota from 5k to 50k chars (cdk deploy -c myMemoryEmail=...)
+      MYMEMORY_EMAIL: this.node.tryGetContext('myMemoryEmail') || '',
       // NOTE: USER_POOL_ID / USER_POOL_CLIENT_ID are intentionally NOT here.
       // AuthFn is a Cognito trigger of the UserPool, so if its env referenced the
       // pool/client, CloudFormation would hit a circular dependency:
@@ -404,6 +408,7 @@ export class MilkarStack extends cdk.Stack {
       code: lambda.Code.fromAsset(path.join(PKG_ROOT, 'backend/functions/events')),
       ...lambdaDefaults,
       environment: envWithSfn,
+      timeout: cdk.Duration.seconds(60), // end-event writes every member's thank-you note
     });
 
     const tasksFn = new lambda.Function(this, 'TasksFn', {
@@ -568,6 +573,9 @@ export class MilkarStack extends cdk.Stack {
 
     // Media
     addRoute(apigwv2.HttpMethod.POST,   '/media/presign',             mediaFn);
+    // Presigned READ for private attachments — without this route every
+    // MediaPreview 404s and shows "Could not load".
+    addRoute(apigwv2.HttpMethod.GET,    '/media/presign',             mediaFn);
     addRoute(apigwv2.HttpMethod.POST,   '/media/process',             mediaFn);
 
     // Voice
@@ -591,6 +599,7 @@ export class MilkarStack extends cdk.Stack {
     addRoute(apigwv2.HttpMethod.POST,   '/expenses/{expenseId}/approve', expensesFn);
     addRoute(apigwv2.HttpMethod.POST,   '/expenses/{expenseId}/log',   expensesFn);
     addRoute(apigwv2.HttpMethod.POST,   '/expenses/{expenseId}/settle', expensesFn);
+    addRoute(apigwv2.HttpMethod.POST,   '/expenses/{expenseId}/advance', expensesFn);
     addRoute(apigwv2.HttpMethod.GET,    '/events/{eventId}/expenses',  expensesFn);
 
     // AI

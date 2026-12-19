@@ -1,16 +1,18 @@
 import { useNavigate } from 'react-router-dom';
 import { LayoutList, Bell, Users, DollarSign } from 'lucide-react';
+import { useLanguage } from '../contexts/LanguageContext';
 
 type NavTab = 'tasks' | 'updates' | 'people' | 'money';
 
 export function BottomNav({ eventId, active }: { eventId: string; active: NavTab }) {
   const navigate = useNavigate();
+  const { t } = useLanguage();
 
   const tabs = [
-    { key: 'tasks', label: 'Tasks', icon: LayoutList, path: `/events/${eventId}` },
-    { key: 'updates', label: 'Updates', icon: Bell, path: `/events/${eventId}/updates` },
-    { key: 'people', label: 'People', icon: Users, path: `/events/${eventId}/people` },
-    { key: 'money', label: 'Money', icon: DollarSign, path: `/events/${eventId}/money` },
+    { key: 'tasks', label: t('tasks'), icon: LayoutList, path: `/events/${eventId}` },
+    { key: 'updates', label: t('updates'), icon: Bell, path: `/events/${eventId}/updates` },
+    { key: 'people', label: t('people'), icon: Users, path: `/events/${eventId}/people` },
+    { key: 'money', label: t('money'), icon: DollarSign, path: `/events/${eventId}/money` },
   ];
 
   return (

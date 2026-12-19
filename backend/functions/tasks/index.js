@@ -1,5 +1,5 @@
 const { v4: uuidv4 } = require('uuid');
-const { db, ok, err, getUserId, storeNotification, getEventLanguages, translateForLanguages } = require('/opt/nodejs/utils');
+const { db, ok, err, getUserId, storeNotification, getEventLanguages, translateForLanguages, translateText, detectLanguage, runBudgeted } = require('/opt/nodejs/utils');
 const { SFNClient, StartExecutionCommand } = require('@aws-sdk/client-sfn');
 
 const sfn = new SFNClient({ region: process.env.REGION });
@@ -36,6 +36,60 @@ const startLifecycle = async (taskId, eventId, deadlineISO) => {
   })).catch((e) => console.warn('Step Functions start failed:', e.message));
 };
 
+// ─── Per-viewer translation ─────────────────────────────────────────────────
+// Every text is translated once per language and cached on the item. A
+// translation equal to the original in a different language means an earlier
+// attempt failed (all engines down), so it's retried on a later read.
+const needsTranslation = (orig, translated, lang, hint) =>
+  !!orig && (!translated || (translated === orig && detectLanguage(orig, hint) !== lang));
+
+const localizeTasks = async (tasks, lang) => {
+  const jobs = [];
+  for (const t of tasks) {
+    const cur = t.translations?.[lang] || {};
+    const hint = t.sourceLanguage;
+    if (!needsTranslation(t.title, cur.title, lang, hint) && !needsTranslation(t.description, cur.description, lang, hint)) continue;
+    const hadMap = !!t.translations && typeof t.translations === 'object';
+    jobs.push(async () => {
+      const next = {
+        title: needsTranslation(t.title, cur.title, lang, hint) ? await translateText(t.title, lang, 'auto', hint) : cur.title,
+        description: needsTranslation(t.description, cur.description, lang, hint) ? await translateText(t.description, lang, 'auto', hint) : (cur.description || ''),
+      };
+      t.translations = { ...(t.translations || {}), [lang]: next };
+      if (next.title === t.title && next.description === (t.description || '')) return; // nothing new to cache
+      await (hadMap
+        ? db.update(process.env.TASKS_TABLE, { taskId: t.taskId }, 'SET #tr.#l = :v', { ':v': next }, { '#tr': 'translations', '#l': lang })
+        : db.update(process.env.TASKS_TABLE, { taskId: t.taskId }, 'SET #tr = :m', { ':m': t.translations }, { '#tr': 'translations' }));
+    });
+  }
+  await runBudgeted(jobs);
+  return tasks.map((t) => ({
+    ...t,
+    displayTitle: t.translations?.[lang]?.title || t.title,
+    displayDescription: t.translations?.[lang]?.description || t.description,
+  }));
+};
+
+const localizeComments = async (task, lang) => {
+  const comments = task.comments || [];
+  let changed = false;
+  const jobs = comments.map((c) => async () => {
+    const cur = c.translations?.[lang];
+    if (!needsTranslation(c.text, cur, lang, c.lang)) return;
+    const out = await translateText(c.text, lang, 'auto', c.lang);
+    c.translations = { ...(c.translations || {}), [lang]: out };
+    if (out !== c.text) changed = true;
+  });
+  await runBudgeted(jobs, { budgetMs: 6000 });
+  if (changed) {
+    // Guard against clobbering a comment posted meanwhile
+    await db.update(process.env.TASKS_TABLE, { taskId: task.taskId },
+      'SET comments = :c', { ':c': comments, ':n': comments.length }, {}, 'size(comments) = :n',
+    ).catch(() => {});
+  }
+  return comments.map((c) => ({ ...c, displayText: c.translations?.[lang] || c.text }));
+};
+
 exports.handler = async (event) => {
   const userId = getUserId(event);
   if (!userId) return err('Unauthorized', 401);
@@ -58,15 +112,18 @@ exports.handler = async (event) => {
       const taskId = uuidv4();
       const now = new Date().toISOString();
       const ev = await db.get(process.env.EVENTS_TABLE, { eventId });
+      if (ev.Item?.status === 'ended') return err('This event has ended');
       const eventEndDate = ev.Item?.date;
       const ttl = eventEndDate
         ? Math.floor(new Date(eventEndDate).getTime() / 1000) + 180 * 24 * 3600
         : Math.floor(Date.now() / 1000) + 365 * 24 * 3600;
 
       // Auto-translate for all event languages
+      const poster = await db.get(process.env.USERS_TABLE, { userId });
+      const sourceLanguage = detectLanguage(`${title} ${description || ''}`, poster.Item?.preferredLanguage);
       const languages = await getEventLanguages(eventId);
       const textsToTranslate = { title, description: description || '' };
-      const cached = translations || await translateForLanguages(textsToTranslate, languages);
+      const cached = translations || await translateForLanguages(textsToTranslate, languages, sourceLanguage);
 
       const task = {
         taskId, eventId, title,
@@ -83,6 +140,7 @@ exports.handler = async (event) => {
         createdAt: now,
         updatedAt: now,
         translations: cached,
+        sourceLanguage,
         editHistory: [],
         ttl,
       };
@@ -112,14 +170,8 @@ exports.handler = async (event) => {
       const user = await db.get(process.env.USERS_TABLE, { userId });
       const lang = user.Item?.preferredLanguage || 'en';
 
-      const tasks = (result.Items || [])
-        .filter((t) => t.status !== STATUS.CANCELLED)
-        .map((t) => ({
-          ...t,
-          displayTitle: t.translations?.[lang]?.title || t.title,
-          displayDescription: t.translations?.[lang]?.description || t.description,
-        }));
-
+      const tasks = await localizeTasks(
+        (result.Items || []).filter((t) => t.status !== STATUS.CANCELLED), lang);
       return ok(tasks);
     }
 
@@ -137,11 +189,8 @@ exports.handler = async (event) => {
     if (method === 'GET' && path === `/tasks/${taskId}`) {
       const user = await db.get(process.env.USERS_TABLE, { userId });
       const lang = user.Item?.preferredLanguage || 'en';
-      return ok({
-        ...task,
-        displayTitle: task.translations?.[lang]?.title || task.title,
-        displayDescription: task.translations?.[lang]?.description || task.description,
-      });
+      const [localized] = await localizeTasks([task], lang);
+      return ok({ ...localized, comments: await localizeComments(task, lang), viewerLanguage: lang });
     }
 
     // PUT /tasks/:taskId — edit task
@@ -176,7 +225,7 @@ exports.handler = async (event) => {
         const newTranslations = await translateForLanguages({
           title: updates.title || task.title,
           description: updates.description || task.description,
-        }, languages);
+        }, languages, task.sourceLanguage);
         await db.update(process.env.TASKS_TABLE, { taskId },
           'SET #trans = :t',
           { ':t': newTranslations },
@@ -184,10 +233,14 @@ exports.handler = async (event) => {
         );
       }
 
-      // Notify claimers of edit
-      for (const claimerId of task.claimedBy || []) {
-        await storeNotification(claimerId, eventId, 'TASK_EDITED',
-          `Task "${task.title}" was updated`, { taskId });
+      // Notify everyone affected (people on it + the poster), never the editor.
+      // Deadline/headcount changes are called out since they change commitments.
+      const changed = Object.keys(updates).filter((k) => k !== 'updatedAt' && JSON.stringify(updates[k]) !== JSON.stringify(task[k]));
+      const what = changed.includes('deadline') ? ' (deadline changed)'
+        : changed.includes('peopleNeeded') ? ' (headcount changed)' : '';
+      for (const uid of new Set([task.createdBy, ...(task.claimedBy || [])])) {
+        await storeNotification(uid, eventId, 'TASK_EDITED',
+          `Task "${updates.title || task.title}" was updated${what}`, { taskId, actorId: userId });
       }
 
       return ok({ message: 'Task updated' });
@@ -207,7 +260,7 @@ exports.handler = async (event) => {
 
       for (const claimerId of task.claimedBy || []) {
         await storeNotification(claimerId, eventId, 'TASK_CANCELLED',
-          `Task "${task.title}" was cancelled`, { taskId });
+          `Task "${task.title}" was cancelled`, { taskId, actorId: userId });
       }
       return ok({ message: 'Task cancelled' });
     }
@@ -217,6 +270,8 @@ exports.handler = async (event) => {
       await requireApproved(eventId, userId);
       if (task.claimedBy?.includes(userId)) return err('You already claimed this task');
       if (task.status === STATUS.DONE || task.status === STATUS.APPROVED) return err('Task is already done');
+      const evForClaim = await db.get(process.env.EVENTS_TABLE, { eventId });
+      if (evForClaim.Item?.status === 'ended') return err('This event has ended');
 
       try {
         await db.update(
@@ -228,7 +283,9 @@ exports.handler = async (event) => {
             ':empty': [],
             ':uid': [userId],
             ':max': task.peopleNeeded,
-            ':s': STATUS.CLAIMED,
+            // an open help request stays visible until every new spot is filled
+            ':s': task.status === STATUS.HELP_REQUESTED && (task.claimedCount || 0) + 1 < task.peopleNeeded
+              ? STATUS.HELP_REQUESTED : STATUS.CLAIMED,
             ':now': new Date().toISOString(),
           },
           { '#status': 'status' },
@@ -241,10 +298,16 @@ exports.handler = async (event) => {
         throw e;
       }
 
+      // Filling the last spot resolves an open help request
+      if (task.status === STATUS.HELP_REQUESTED && (task.claimedCount || 0) + 1 >= task.peopleNeeded) {
+        await db.update(process.env.TASKS_TABLE, { taskId }, 'SET helpRequest.fulfilledAt = :f',
+          { ':f': new Date().toISOString() }, {}).catch(() => {});
+      }
+
       // Notify task poster
       const user = await db.get(process.env.USERS_TABLE, { userId });
       await storeNotification(task.createdBy, eventId, 'TASK_CLAIMED',
-        `${user.Item?.name || 'Someone'} is on "${task.title}"`, { taskId, claimerId: userId });
+        `${user.Item?.name || 'Someone'} is on "${task.title}"`, { taskId, claimerId: userId, actorId: userId });
 
       return ok({ message: 'Task claimed successfully' });
     }
@@ -256,7 +319,8 @@ exports.handler = async (event) => {
 
       const newClaimedBy = (task.claimedBy || []).filter((id) => id !== userId);
       const newCount = Math.max(0, (task.claimedCount || 1) - 1);
-      const newStatus = newCount === 0 ? STATUS.OPEN : STATUS.CLAIMED;
+      const newStatus = task.status === STATUS.HELP_REQUESTED ? STATUS.HELP_REQUESTED
+        : newCount === 0 ? STATUS.OPEN : STATUS.CLAIMED;
 
       await db.update(process.env.TASKS_TABLE, { taskId },
         'SET claimedBy = :cb, claimedCount = :cc, #status = :s, updatedAt = :now',
@@ -265,7 +329,7 @@ exports.handler = async (event) => {
       );
 
       await storeNotification(task.createdBy, eventId, 'TASK_RELEASED',
-        `A spot opened on "${task.title}"`, { taskId });
+        `A spot opened on "${task.title}"`, { taskId, actorId: userId });
 
       return ok({ message: 'You have been removed from this task. The spot is now open.' });
     }
@@ -275,24 +339,28 @@ exports.handler = async (event) => {
       await requireApproved(eventId, userId);
       if (!task.claimedBy?.includes(userId)) return err('Only people on this task can request help');
       const body = JSON.parse(event.body || '{}');
-      const { additionalPeople, reason } = body;
+      const { reason } = body;
+      const additionalPeople = Math.min(20, Math.max(1, parseInt(body.additionalPeople, 10) || 1));
+      if (![STATUS.CLAIMED, STATUS.HELP_REQUESTED, 'escalated'].includes(task.status)) return err('Help can only be requested on a task in progress');
 
-      const newPeopleNeeded = task.peopleNeeded + (additionalPeople || 1);
+      const newPeopleNeeded = task.peopleNeeded + additionalPeople;
       await db.update(process.env.TASKS_TABLE, { taskId },
         'SET peopleNeeded = :pn, #status = :s, helpRequest = :hr, updatedAt = :now',
         {
           ':pn': newPeopleNeeded,
           ':s': STATUS.HELP_REQUESTED,
-          ':hr': { requestedBy: userId, reason: reason || '', additionalPeople: additionalPeople || 1, requestedAt: new Date().toISOString() },
+          ':hr': { requestedBy: userId, reason: reason || '', additionalPeople, requestedAt: new Date().toISOString() },
           ':now': new Date().toISOString(),
         },
         { '#status': 'status' }
       );
 
+      const requester = await db.get(process.env.USERS_TABLE, { userId });
       await storeNotification(task.createdBy, eventId, 'HELP_REQUESTED',
-        `Help needed on "${task.title}": ${reason || 'more people needed'}`, { taskId });
+        `${requester.Item?.name || 'Someone'} needs ${additionalPeople} more on "${task.title}"${reason ? `: ${reason}` : ''}`,
+        { taskId, actorId: userId });
 
-      return ok({ message: 'Help requested. Task is back in Needs People.' });
+      return ok({ message: 'Help requested. Task is back in Needs People.', peopleNeeded: newPeopleNeeded });
     }
 
     // POST /tasks/:taskId/done — mark task done
@@ -320,7 +388,7 @@ exports.handler = async (event) => {
       );
 
       await storeNotification(task.createdBy, eventId, 'TASK_DONE',
-        `"${task.title}" has been marked done — please review`, { taskId, doneBy: userId });
+        `"${task.title}" has been marked done — please review`, { taskId, doneBy: userId, actorId: userId });
 
       return ok({ message: 'Task marked as done. Waiting for review.' });
     }
@@ -330,14 +398,19 @@ exports.handler = async (event) => {
     if (method === 'POST' && commentPostMatch) {
       await requireApproved(eventId, userId);
       const body = JSON.parse(event.body || '{}');
-      const { text } = body;
-      if (!text) return err('text is required');
+      const text = String(body.text || '').trim();
+      const attachments = (Array.isArray(body.attachments) ? body.attachments : [])
+        .filter((a) => a && typeof a.fileUrl === 'string')
+        .slice(0, 5)
+        .map((a) => ({ fileUrl: a.fileUrl, fileName: a.fileName || '', kind: a.kind || 'file', ...(a.transcript ? { transcript: String(a.transcript).slice(0, 2000) } : {}) }));
+      if (!text && !attachments.length) return err('text or an attachment is required');
 
       const user = await db.get(process.env.USERS_TABLE, { userId });
       const comment = {
         commentId: uuidv4(),
         userId, userName: user.Item?.name || 'Unknown',
-        text, createdAt: new Date().toISOString(),
+        text, attachments, lang: detectLanguage(text, user.Item?.preferredLanguage),
+        createdAt: new Date().toISOString(),
       };
 
       await db.update(process.env.TASKS_TABLE, { taskId },
@@ -352,7 +425,7 @@ exports.handler = async (event) => {
       participants.delete(userId);
       for (const uid of participants) {
         await storeNotification(uid, eventId, 'TASK_COMMENT',
-          `${comment.userName}: "${text.slice(0, 60)}"`, { taskId });
+          `${comment.userName} on "${task.title}": ${text ? `"${text.slice(0, 60)}"` : 'shared an attachment'}`, { taskId, actorId: userId });
       }
 
       return ok(comment, 201);
@@ -372,7 +445,7 @@ exports.handler = async (event) => {
         const privileged = [ROLES.CREATOR, ROLES.ADMIN].includes(role);
         if (c.commentId === commentId && (mine || privileged)) {
           return {
-            ...c, text: newText,
+            ...c, text: newText, translations: {},
             editedAt: new Date().toISOString(),
             editedBy: userId,
           };
@@ -411,7 +484,8 @@ exports.handler = async (event) => {
     // GET /tasks/:taskId/comments
     const commentGetMatch = path.match(/^\/tasks\/([^/]+)\/comments$/);
     if (method === 'GET' && commentGetMatch) {
-      return ok(task.comments || []);
+      const user = await db.get(process.env.USERS_TABLE, { userId });
+      return ok(await localizeComments(task, user.Item?.preferredLanguage || 'en'));
     }
 
     return err('Not found', 404);

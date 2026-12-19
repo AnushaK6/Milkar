@@ -1,4 +1,5 @@
-import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { useEffect } from 'react';
+import { HashRouter, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'react-hot-toast';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
@@ -6,6 +7,8 @@ import { LanguageProvider } from './contexts/LanguageContext';
 import { AuthScreen } from './screens/AuthScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { EventScreen } from './screens/EventScreen';
+import { EventSummaryScreen } from './screens/EventSummaryScreen';
+import { JoinScreen } from './screens/JoinScreen';
 import { TaskDetailScreen } from './screens/TaskDetailScreen';
 import { UpdatesScreen } from './screens/UpdatesScreen';
 import { PeopleScreen } from './screens/PeopleScreen';
@@ -17,18 +20,43 @@ configureAmplify();
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 30000 } } });
 
+const PENDING_JOIN_KEY = 'milkar.pendingJoin';
+
 function AppRoutes() {
   const { cognitoUser, loading } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  // Invite links (/#/join/CODE) must survive sign-up / sign-in, including the
+  // Google redirect round-trip which drops the hash. Remember the code while
+  // signed out, then resume the join once a session exists.
+  useEffect(() => {
+    const m = location.pathname.match(/^\/join\/([A-Za-z0-9]+)/);
+    if (!cognitoUser && m) localStorage.setItem(PENDING_JOIN_KEY, m[1].toUpperCase());
+    if (cognitoUser && !loading) {
+      const pending = localStorage.getItem(PENDING_JOIN_KEY);
+      if (pending) {
+        localStorage.removeItem(PENDING_JOIN_KEY);
+        if (!m) navigate(`/join/${pending}`, { replace: true });
+      }
+    }
+  }, [cognitoUser, loading, location.pathname, navigate]);
+
   if (loading) return (
     <div className="flex items-center justify-center h-screen">
       <div className="text-center"><div className="text-4xl mb-3 animate-bounce">🎉</div><p className="text-gray-400">Loading...</p></div>
     </div>
   );
-  if (!cognitoUser) return <AuthScreen />;
+  if (!cognitoUser) {
+    const m = location.pathname.match(/^\/join\/([A-Za-z0-9]+)/);
+    return <AuthScreen joinCode={m?.[1]?.toUpperCase() || localStorage.getItem(PENDING_JOIN_KEY) || undefined} />;
+  }
   return (
     <Routes>
       <Route path="/" element={<HomeScreen />} />
+      <Route path="/join/:code" element={<JoinScreen />} />
       <Route path="/events/:eventId" element={<EventScreen />} />
+      <Route path="/events/:eventId/summary" element={<EventSummaryScreen />} />
       <Route path="/events/:eventId/updates" element={<UpdatesScreen />} />
       <Route path="/events/:eventId/people" element={<PeopleScreen />} />
       <Route path="/events/:eventId/money" element={<MoneyScreen />} />

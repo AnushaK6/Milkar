@@ -26,7 +26,7 @@ export function CreateEventModal({ onClose, onCreated }: Props) {
     onError: (e: Error) => toast.error(e.message),
   });
 
-  const inviteLink = created ? `${window.location.origin}/join/${created.inviteCode}` : '';
+  const inviteLink = created ? `${window.location.origin}/#/join/${created.inviteCode}` : '';
 
   return (
     <div className="fixed inset-0 bg-black/50 z-50 flex items-end">
