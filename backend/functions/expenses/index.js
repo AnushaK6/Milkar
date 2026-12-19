@@ -108,11 +108,12 @@ exports.handler = async (event) => {
       const { verdict, approvedAmount, reason } = body; // 'approved' | 'approved_different' | 'declined'
 
       const historyEntry = { action: verdict, by: userId, at: new Date().toISOString(), reason: reason || '' };
+      const finalApproved = approvedAmount !== undefined ? Number(approvedAmount) : expense.amount;
       await db.update(process.env.EXPENSES_TABLE, { expenseId },
         'SET #status = :s, approvedAmount = :aa, approvalReason = :ar, approvedBy = :ab, approvedAt = :aat, editHistory = list_append(if_not_exists(editHistory, :empty), :entry)',
         {
           ':s': verdict,
-          ':aa': approvedAmount !== undefined ? Number(approvedAmount) : expense.amount,
+          ':aa': finalApproved,
           ':ar': reason || '',
           ':ab': userId,
           ':aat': new Date().toISOString(),
@@ -121,6 +122,15 @@ exports.handler = async (event) => {
         },
         { '#status': 'status' }
       );
+
+      // Spend may have been logged before approval — recompute the overspend
+      // flag so approvals also surface amounts that now exceed the cap.
+      if (expense.amountSpent !== undefined && expense.amountSpent !== null) {
+        await db.update(process.env.EXPENSES_TABLE, { expenseId },
+          'SET overspent = :o',
+          { ':o': expense.amountSpent > finalApproved }, {}
+        );
+      }
 
       await storeNotification(expense.requestedBy, eventId, 'EXPENSE_DECISION',
         `Your expense request of ₹${expense.amount} was ${verdict}`,
