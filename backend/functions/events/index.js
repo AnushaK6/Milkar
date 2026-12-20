@@ -1,10 +1,15 @@
 const { v4: uuidv4 } = require('uuid');
-const { db, ok, err, getUserId, storeNotification, sendEmail, runBudgeted, escapeHtml, emailLayout, validateEmail, cleanText, isIsoDate, APP_URL } = require('/opt/nodejs/utils');
+const { db, ddb, ok, err, getUserId, storeNotification, sendEmail, runBudgeted, escapeHtml, emailLayout, validateEmail, cleanText, isIsoDate, APP_URL } = require('/opt/nodejs/utils');
+const { BatchWriteCommand } = require('@aws-sdk/lib-dynamodb');
+const { S3Client, ListObjectsV2Command, DeleteObjectsCommand } = require('@aws-sdk/client-s3');
 const { listEventTasks, listEventMembers, listEventExpenses } = require('/opt/nodejs/summary');
 const { wrapUpMember, settleReminders } = require('/opt/nodejs/wrapup');
 const { pickSuccessor, transferOwnership } = require('/opt/nodejs/ownership');
+const { releaseClaim } = require('/opt/nodejs/claims');
+const { eventExpiry, restampExpiry } = require('/opt/nodejs/expiry');
 const { SFNClient, StartExecutionCommand } = require('@aws-sdk/client-sfn');
 const sfn = new SFNClient({ region: process.env.REGION });
+const s3 = new S3Client({ region: process.env.REGION });
 
 const ROLES = { CREATOR: 'creator', ADMIN: 'admin', MEMBER: 'member' };
 
@@ -64,13 +69,8 @@ const releaseClaims = async (eventId, leaverId, actorId) => {
   }).catch(() => ({ Items: [] }))).Items || [];
   let released = 0;
   for (const t of tasks) {
-    if (!t.claimedBy?.includes(leaverId) || !['claimed', 'help_requested'].includes(t.status)) continue;
-    const cb = t.claimedBy.filter((id) => id !== leaverId);
-    const cc = Math.max(0, (t.claimedCount || 1) - 1);
-    const st = t.status === 'help_requested' ? 'help_requested' : cc === 0 ? 'open' : 'claimed';
-    await db.update(process.env.TASKS_TABLE, { taskId: t.taskId },
-      'SET claimedBy = :cb, claimedCount = :cc, #status = :s, updatedAt = :now',
-      { ':cb': cb, ':cc': cc, ':s': st, ':now': new Date().toISOString() }, { '#status': 'status' });
+    if (!t.claimedBy?.includes(leaverId) || !['claimed', 'help_requested', 'escalated'].includes(t.status)) continue;
+    if (!(await releaseClaim(t.taskId, leaverId, t)).released) continue;
     await storeNotification(t.createdBy, eventId, 'TASK_RELEASED',
       `A spot opened on "${t.title}" — the person who had it is no longer in the event`, { taskId: t.taskId, actorId });
     released += 1;
@@ -86,6 +86,86 @@ const getMember = async (eventId, userId) => {
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const effectiveEndDate = (item) => item.endDate || item.date;
+
+// ─── Deleting an event ──────────────────────────────────────────────────────
+// Removes everything that belongs to it: tasks (with their comments), money
+// records, announcements and event notifications, member rows, the event, and
+// its files in S3. Running task workflows stop by themselves (the task is gone).
+const batchDelete = async (TableName, keys) => {
+  for (let i = 0; i < keys.length; i += 25) {
+    let RequestItems = { [TableName]: keys.slice(i, i + 25).map((Key) => ({ DeleteRequest: { Key } })) };
+    for (let attempt = 0; attempt < 5 && RequestItems[TableName]?.length; attempt++) {
+      const r = await ddb.send(new BatchWriteCommand({ RequestItems }));
+      RequestItems = r.UnprocessedItems || {};
+      if (RequestItems[TableName]?.length) await new Promise((res) => setTimeout(res, 200 * 2 ** attempt));
+    }
+  }
+};
+
+const eventUpdates = async (eventId) => {
+  try {
+    const Items = []; let ExclusiveStartKey;
+    do {
+      const r = await db.query({
+        TableName: process.env.UPDATES_TABLE, IndexName: 'eventId-createdAt-index',
+        KeyConditionExpression: 'eventId = :eid', ExpressionAttributeValues: { ':eid': eventId },
+        ProjectionExpression: 'updateId', ExclusiveStartKey,
+      });
+      Items.push(...(r.Items || [])); ExclusiveStartKey = r.LastEvaluatedKey;
+    } while (ExclusiveStartKey);
+    return Items;
+  } catch (e) {
+    console.warn('eventId-createdAt-index unavailable, scanning', e.name);
+    return (await db.scanAll({
+      TableName: process.env.UPDATES_TABLE, FilterExpression: 'eventId = :eid',
+      ExpressionAttributeValues: { ':eid': eventId }, ProjectionExpression: 'updateId',
+    })).Items || [];
+  }
+};
+
+const deleteEventFiles = async (eventId) => {
+  let ContinuationToken; let removed = 0;
+  do {
+    const r = await s3.send(new ListObjectsV2Command({
+      Bucket: process.env.MEDIA_BUCKET, Prefix: `events/${eventId}/`, ContinuationToken,
+    }));
+    const Objects = (r.Contents || []).map((o) => ({ Key: o.Key }));
+    if (Objects.length) {
+      await s3.send(new DeleteObjectsCommand({ Bucket: process.env.MEDIA_BUCKET, Delete: { Objects, Quiet: true } }));
+      removed += Objects.length;
+    }
+    ContinuationToken = r.IsTruncated ? r.NextContinuationToken : undefined;
+  } while (ContinuationToken);
+  return removed;
+};
+
+// Every task of the event, cancelled ones included, across result pages
+const allEventTaskIds = async (eventId) => {
+  const Items = []; let ExclusiveStartKey;
+  do {
+    const r = await db.query({
+      TableName: process.env.TASKS_TABLE, IndexName: 'eventId-index',
+      KeyConditionExpression: 'eventId = :eid', ExpressionAttributeValues: { ':eid': eventId },
+      ProjectionExpression: 'taskId', ExclusiveStartKey,
+    });
+    Items.push(...(r.Items || [])); ExclusiveStartKey = r.LastEvaluatedKey;
+  } while (ExclusiveStartKey);
+  return Items;
+};
+
+const purgeEvent = async (eventId) => {
+  const [tasks, members, expenses, updates] = await Promise.all([
+    allEventTaskIds(eventId), listEventMembers(eventId), listEventExpenses(eventId), eventUpdates(eventId),
+  ]);
+  const allMembers = await listMembers(eventId); // every row, not just approved ones
+  await batchDelete(process.env.TASKS_TABLE, tasks.map((t) => ({ taskId: t.taskId })));
+  await batchDelete(process.env.EXPENSES_TABLE, expenses.map((e) => ({ expenseId: e.expenseId })));
+  await batchDelete(process.env.UPDATES_TABLE, updates.map((u) => ({ updateId: u.updateId })));
+  await batchDelete(process.env.MEMBERS_TABLE, allMembers.map((m) => ({ eventId, userId: m.userId })));
+  await db.delete(process.env.EVENTS_TABLE, { eventId });
+  const files = await deleteEventFiles(eventId).catch((e) => { console.warn('S3 cleanup failed', e.message); return 0; });
+  return { tasks: tasks.length, expenses: expenses.length, updates: updates.length, members: members.length, files };
+};
 
 const assertRole = async (eventId, userId, ...allowed) => {
   const role = await getRole(eventId, userId);
@@ -128,12 +208,13 @@ exports.handler = async (event) => {
         inviteCode, invitedEmails: [], status: 'active', createdBy: userId,
         createdAt: new Date().toISOString(),
       };
+      newEvent.ttl = eventExpiry(newEvent); // expires ~6 months after the event
       await db.put(process.env.EVENTS_TABLE, newEvent);
 
       // Creator is auto-approved
       await db.put(process.env.MEMBERS_TABLE, {
         eventId, userId, role: ROLES.CREATOR, status: 'approved',
-        joinedAt: new Date().toISOString(),
+        joinedAt: new Date().toISOString(), ttl: newEvent.ttl,
       });
 
       return ok({ ...newEvent, role: ROLES.CREATOR }, 201);
@@ -235,14 +316,35 @@ exports.handler = async (event) => {
         Object.fromEntries(Object.entries(updates).map(([k, v]) => [`:${k}`, v])),
         Object.fromEntries(Object.keys(updates).map((k) => [`#${k}`, k]))
       );
+      // New dates move the expiry of everything in the event with them
+      const ttl = eventExpiry(result.Attributes);
+      if (ttl !== result.Attributes.ttl) {
+        await restampExpiry(eventId, ttl);
+        result.Attributes.ttl = ttl;
+      }
       return ok(result.Attributes);
     }
 
-    // DELETE /events/:eventId — only creator
+    // DELETE /events/:eventId — only the creator. Deletes the event and all
+    // of its data and files, then tells the other members.
     if (method === 'DELETE' && path === `/events/${eventId}`) {
       await assertRole(eventId, userId, ROLES.CREATOR);
-      await db.delete(process.env.EVENTS_TABLE, { eventId });
-      return ok({ message: 'Event deleted' });
+      const ev = (await db.get(process.env.EVENTS_TABLE, { eventId })).Item;
+      if (!ev) return err('Event not found', 404);
+      const body = JSON.parse(event.body || '{}');
+      if (String(body.confirmName || '').trim().toLowerCase() !== String(ev.name || '').trim().toLowerCase()) {
+        return err('Type the event name to confirm');
+      }
+      const others = (await listMembers(eventId)).filter((m) => m.status === 'approved' && m.userId !== userId);
+      const me = (await db.get(process.env.USERS_TABLE, { userId })).Item;
+      const removed = await purgeEvent(eventId);
+      // After the purge, so the notice isn't deleted with the event's updates
+      for (const m of others) {
+        await storeNotification(m.userId, eventId, 'EVENT_DELETED',
+          `"${ev.name}" was deleted by ${me?.name || 'its organiser'}. Its tasks, money records and files are gone.`,
+          { eventName: ev.name, actorId: userId });
+      }
+      return ok({ message: 'Event deleted', removed });
     }
 
     // POST /events/:eventId/end — creator only. Ends the event, writes each
@@ -280,6 +382,7 @@ exports.handler = async (event) => {
         }
       }
 
+      await restampExpiry(eventId, eventExpiry(event)).catch((e) => console.warn('expiry restamp failed', e.message));
       const [tasks, members, expenses] = await Promise.all([
         listEventTasks(eventId), listEventMembers(eventId), listEventExpenses(eventId),
       ]);
@@ -363,6 +466,7 @@ exports.handler = async (event) => {
             eventId, userId: target.userId, email,
             role: ROLES.MEMBER, status: 'invited',
             invitedAt: now, invitedBy: userId, invitedByName: inviterName,
+            ttl: eventExpiry(ev.Item),
           });
           await storeNotification(target.userId, eventId, 'EVENT_INVITE',
             `${inviterName} invited you to "${ev.Item.name}". Accept to join.`, { eventId, actorId: userId, invite: true });
@@ -507,7 +611,7 @@ exports.handler = async (event) => {
       // Someone removed by an admin always goes back through approval
       if (!existing && email && invited.includes(email)) {
         await db.put(process.env.MEMBERS_TABLE, {
-          eventId, userId, email, role: ROLES.MEMBER, status: 'approved', joinedAt: now,
+          eventId, userId, email, role: ROLES.MEMBER, status: 'approved', joinedAt: now, ttl: eventExpiry(ev.Item),
         });
         await storeNotification(userId, eventId, 'JOIN_APPROVED',
           `You were invited to "${ev.Item.name}" — welcome!`, { eventId });
@@ -517,7 +621,7 @@ exports.handler = async (event) => {
 
       await db.put(process.env.MEMBERS_TABLE, {
         ...(existing || {}), // a returning member keeps their history fields
-        eventId, userId, email, role: ROLES.MEMBER, status: 'pending', requestedAt: now,
+        eventId, userId, email, role: ROLES.MEMBER, status: 'pending', requestedAt: now, ttl: eventExpiry(ev.Item),
       });
       await notifyAdmins(eventId, 'JOIN_REQUEST',
         existing ? `${userName} is asking to rejoin "${ev.Item.name}"` : `${userName} wants to join "${ev.Item.name}"`,

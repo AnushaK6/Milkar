@@ -24,20 +24,34 @@ export async function uploadAttachment(
   return meta;
 }
 
-/** Rekognition content moderation for an uploaded picture. */
+/** Rekognition content moderation (and face check) for an uploaded picture. */
 export async function checkImage(key: string) {
-  return api.post<{ safe: boolean; checked?: boolean; reason?: string }>('/media/check', { key });
+  return api.post<{ safe: boolean; checked?: boolean; reason?: string; faces?: boolean }>('/media/check', { key });
+}
+
+/** The poster or an organiser OKs a picture of people for everyone. */
+export async function clearPhoto(key: string) {
+  return api.post<{ message: string }>('/media/clear', { key });
 }
 
 export async function processMedia(key: string, taskId: string) {
   return api.post<{ hasFaces: boolean; flagged: boolean; previewUrl?: string }>('/media/process', { key, taskId });
 }
 
+export interface SignedMedia {
+  /** Missing when the file is hidden from this viewer */
+  url?: string;
+  /** A picture of people waiting for the poster or an organiser to OK it */
+  flagged?: boolean;
+  /** This viewer can't see it until it's OK'd */
+  hidden?: boolean;
+  /** This viewer may OK it */
+  canClear?: boolean;
+}
+
 // Get a presigned GET URL for displaying a private S3 file in the browser.
-// The backend extracts the object key from the URL and presigns it.
-export async function getPresignedUrl(key: string): Promise<string> {
-  const r = await api.get<{ url: string }>(`/media/presign?key=${encodeURIComponent(key)}`);
-  return r.url;
+export async function getPresignedUrl(key: string): Promise<SignedMedia> {
+  return api.get<SignedMedia>(`/media/presign?key=${encodeURIComponent(key)}`);
 }
 
 // Extract the S3 object key from a full HTTPS S3 URL.

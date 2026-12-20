@@ -1,5 +1,6 @@
 const { v4: uuidv4 } = require('uuid');
 const { db, ok, err, getUserId, storeNotification, getEventLanguages, translateForLanguages } = require('/opt/nodejs/utils');
+const { startLifecycle } = require('/opt/nodejs/lifecycle');
 
 exports.handler = async (event) => {
   const userId = getUserId(event);
@@ -95,6 +96,8 @@ exports.handler = async (event) => {
         createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
         translations, sourceLanguage: task.sourceLanguage, editHistory: [], ttl,
       });
+      // Follow-ups get the same reminders and escalation as any task
+      if (fuDeadline) await startLifecycle({ taskId: fuId, eventId, deadline: fuDeadline });
 
       await db.update(process.env.TASKS_TABLE, { taskId },
         'SET #status = :s, reviewedBy = :rb, reviewedAt = :ra, followUpTaskId = :fu, reviewReason = :rr',

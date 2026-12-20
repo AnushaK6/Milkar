@@ -28,7 +28,7 @@ Weddings, birthdays, society festivals, winter fests and relief drives all run o
 | **Events and roles** | Sign up with email or Google. Create an event, invite people by link, code or email, and approve each joiner. Roles (creator, admin, member) are per event, so you can be an admin in one event and a member in another. Only approved members see event data. |
 | **Posting tasks** | Type or speak a task in any language, e.g. *"Hall mein 40 kursiyan lagani hain, shaam 5 baje tak"*. Milkar fills in the title, deadline, place, headcount, priority and proof type, and you confirm before posting. |
 | **Claiming** | "Take this task" in one tap. Tasks can need several people and always show "2 of 4 filled". The last spot goes to exactly one person; the other sees "just taken". "I can't do this" frees a spot, and "Need more people" sends the task back to the top. |
-| **Proof and review** | Mark done with a note, photo, voice note or file. Photos showing faces are hidden from everyone except the poster and admins; unsafe images are removed. The poster taps "Looks good" with kudos, or "Needs fixing", which creates a linked follow-up task. |
+| **Proof and review** | Mark done with a note, photo, voice note or file. Photos showing faces (proof, comments, announcements, receipts) are hidden from everyone except the uploader, the task's poster and organisers until one of them taps "OK to show"; unsafe images are removed. The poster taps "Looks good" with kudos, or "Needs fixing", which creates a linked follow-up task. |
 | **Reminders** | Each task runs a Step Functions workflow that reminds people as the deadline nears, then escalates to the poster and admins and flags the task as late. |
 | **Language** | 14 languages. Tasks, comments, announcements, notifications and the whole interface show in each member's language, with the original underneath. "Listen" reads any text aloud with Amazon Polly in a voice matched to the poster. |
 | **Money** | Ask for money with an amount and a reason; the poster or an admin approves, approves a different amount, or declines. Log spending with a receipt. Milkar flags overspending, duplicate receipts and going over budget, keeps an edit log, and shows who is owed what until it is settled. |
@@ -65,9 +65,9 @@ flowchart LR
 ```
 
 - The **frontend** is a React 19 + TypeScript + Vite + Tailwind PWA hosted on Amplify Hosting. It signs in through Cognito with the Amplify JS library.
-- Every API call goes through an **API Gateway HTTP API** (65 routes) with a Cognito JWT authoriser, to **Lambda** functions written in Node.js 20.
+- Every API call goes through an **API Gateway HTTP API** (66 routes) with a Cognito JWT authoriser, to **Lambda** functions written in Node.js 20.
 - **DynamoDB** holds users, events, members, tasks, claims, updates, translations and expenses. Files go **directly from the browser to S3** through presigned URLs, so Lambdas never handle file bytes.
-- **Step Functions** runs a lifecycle per task (check, wait, remind, escalate) and an end-of-event wrap-up (a Map state that writes each member's thank-you note, then sends money reminders).
+- **Step Functions** runs a lifecycle per task (a check → act or wait loop: "needs someone" alert, reminder, overdue flag, then the organisers) and an end-of-event wrap-up (a Map state that writes each member's thank-you note, then sends money reminders).
 - The entire backend is one **AWS CDK** stack in `infrastructure/lib/milkar-stack.ts`.
 
 ## How we use AWS

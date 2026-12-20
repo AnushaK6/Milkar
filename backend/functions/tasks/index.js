@@ -1,9 +1,8 @@
 const { v4: uuidv4 } = require('uuid');
 const { db, ok, err, getUserId, storeNotification, getEventLanguages, translateForLanguages, translateText, detectLanguage, runBudgeted, cleanText, cleanAttachments, voiceGenderOf, rememberVoice, localizeAttachments } = require('/opt/nodejs/utils');
 const { withDeferredTranslations } = require('/opt/nodejs/utils');
-const { SFNClient, StartExecutionCommand } = require('@aws-sdk/client-sfn');
-
-const sfn = new SFNClient({ region: process.env.REGION });
+const { startLifecycle } = require('/opt/nodejs/lifecycle');
+const { releaseClaim } = require('/opt/nodejs/claims');
 
 const ROLES = { CREATOR: 'creator', ADMIN: 'admin', MEMBER: 'member' };
 const PRIORITY = { HIGH: 'high', MEDIUM: 'medium', LOW: 'low' };
@@ -22,21 +21,6 @@ const requireApproved = async (eventId, userId) => {
   if (!m.Item) throw new Error('Forbidden');
   if (m.Item.status !== 'approved') throw new Error('Waiting for approval');
   return m.Item;
-};
-
-const startLifecycle = async (taskId, eventId, deadlineISO) => {
-  if (!process.env.STATE_MACHINE_ARN) return;
-  const deadline = new Date(deadlineISO).getTime();
-  const now = Date.now();
-  const reminderBuffer = 2 * 3600 * 1000; // 2 hours before deadline
-  const waitMs = Math.max(deadline - now - reminderBuffer, 60000);
-  const waitSeconds = Math.floor(waitMs / 1000);
-
-  await sfn.send(new StartExecutionCommand({
-    stateMachineArn: process.env.STATE_MACHINE_ARN,
-    name: `task-${taskId}-${Date.now()}`,
-    input: JSON.stringify({ taskId, eventId, waitSeconds }),
-  })).catch((e) => console.warn('Step Functions start failed:', e.message));
 };
 
 // ─── Per-viewer translation ─────────────────────────────────────────────────
@@ -189,7 +173,7 @@ const handle = async (event) => {
       await db.put(process.env.TASKS_TABLE, task);
 
       // Start lifecycle watcher if deadline set
-      if (deadline) await startLifecycle(taskId, eventId, deadline);
+      if (deadline) await startLifecycle(task);
 
       return ok(task, 201);
     }
@@ -302,6 +286,18 @@ const handle = async (event) => {
           `Task "${updates.title || task.title}" was updated${what}`, { taskId, actorId: userId });
       }
 
+      // A moved deadline re-arms every reminder, and a late task that has time
+      // again is no longer flagged late.
+      if (changed.includes('deadline') && updates.deadline) {
+        if (task.status === 'escalated' && Date.parse(updates.deadline) > Date.now()) {
+          const back = task.helpRequest && !task.helpRequest.fulfilledAt ? STATUS.HELP_REQUESTED
+            : (task.claimedCount || 0) > 0 ? STATUS.CLAIMED : STATUS.OPEN;
+          await db.update(process.env.TASKS_TABLE, { taskId }, 'SET #status = :s REMOVE escalatedAt',
+            { ':s': back }, { '#status': 'status' });
+        }
+        await startLifecycle({ taskId, eventId, deadline: updates.deadline }, { reset: true });
+      }
+
       return ok({ message: 'Task updated' });
     }
 
@@ -328,7 +324,8 @@ const handle = async (event) => {
     if (method === 'POST' && path === `/tasks/${taskId}/claim`) {
       await requireApproved(eventId, userId);
       if (task.claimedBy?.includes(userId)) return err('You already claimed this task');
-      if (task.status === STATUS.DONE || task.status === STATUS.APPROVED) return err('Task is already done');
+      if (task.status === STATUS.CANCELLED) return err('This task was cancelled');
+      if ([STATUS.DONE, STATUS.APPROVED, 'needs_fixing'].includes(task.status)) return err('Task is already done');
 
       try {
         await db.update(
@@ -344,9 +341,11 @@ const handle = async (event) => {
             ':s': task.status === STATUS.HELP_REQUESTED && (task.claimedCount || 0) + 1 < task.peopleNeeded
               ? STATUS.HELP_REQUESTED : STATUS.CLAIMED,
             ':now': new Date().toISOString(),
+            ':o1': STATUS.OPEN, ':o2': STATUS.CLAIMED, ':o3': STATUS.HELP_REQUESTED, ':o4': 'escalated',
           },
           { '#status': 'status' },
-          'claimedCount < :max' // atomic lock — only succeeds while spots remain
+          // atomic lock — only succeeds while spots remain and the task is still live
+          'claimedCount < :max AND #status IN (:o1, :o2, :o3, :o4)'
         );
       } catch (e) {
         if (e.name === 'ConditionalCheckFailedException') {
@@ -373,17 +372,11 @@ const handle = async (event) => {
     if (method === 'POST' && path === `/tasks/${taskId}/release`) {
       await requireApproved(eventId, userId);
       if (!task.claimedBy?.includes(userId)) return err('You have not claimed this task');
+      if (task.status === STATUS.CANCELLED) return err('This task was cancelled');
+      if ([STATUS.DONE, STATUS.APPROVED, 'needs_fixing'].includes(task.status)) return err('This task is already finished');
 
-      const newClaimedBy = (task.claimedBy || []).filter((id) => id !== userId);
-      const newCount = Math.max(0, (task.claimedCount || 1) - 1);
-      const newStatus = task.status === STATUS.HELP_REQUESTED ? STATUS.HELP_REQUESTED
-        : newCount === 0 ? STATUS.OPEN : STATUS.CLAIMED;
-
-      await db.update(process.env.TASKS_TABLE, { taskId },
-        'SET claimedBy = :cb, claimedCount = :cc, #status = :s, updatedAt = :now',
-        { ':cb': newClaimedBy, ':cc': newCount, ':s': newStatus, ':now': new Date().toISOString() },
-        { '#status': 'status' }
-      );
+      const r = await releaseClaim(taskId, userId, task);
+      if (!r.released) return err(r.reason === 'gone' ? 'Task not found' : 'You have not claimed this task', r.reason === 'gone' ? 404 : 400);
 
       await storeNotification(task.createdBy, eventId, 'TASK_RELEASED',
         `A spot opened on "${task.title}"`, { taskId, actorId: userId });
@@ -424,14 +417,21 @@ const handle = async (event) => {
     if (method === 'POST' && path === `/tasks/${taskId}/done`) {
       await requireApproved(eventId, userId);
       if (!task.claimedBy?.includes(userId)) return err('Only people on this task can mark it done');
+      if (task.status === STATUS.CANCELLED) return err('This task was cancelled');
+      if ([STATUS.APPROVED, 'needs_fixing'].includes(task.status)) return err('This task has already been reviewed');
       const body = JSON.parse(event.body || '{}');
       const { note, voiceNoteUrl, photoUrl, fileUrl } = body;
+      // The proof the poster asked for
+      if (task.proofType === 'photo' && !photoUrl) return err('This task needs a photo as proof');
+      if (task.proofType === 'voice' && !voiceNoteUrl) return err('This task needs a voice note as proof');
+      if (task.proofType === 'note' && !String(note || '').trim() && !String(body.transcript || '').trim()) return err('This task needs a short note about what you did');
       const voiceGender = ['male', 'female'].includes(body.voiceGender) ? body.voiceGender : null;
       const transcript = body.transcript ? String(body.transcript).slice(0, 2000) : null;
       if (voiceGender) await rememberVoice(userId, voiceGender);
 
       await db.update(process.env.TASKS_TABLE, { taskId },
-        'SET #status = :s, proof = :p, doneAt = :da, doneBy = :db, updatedAt = :now',
+        // A new proof photo is face-checked afresh (media service), so clear an old flag
+        'SET #status = :s, proof = :p, doneAt = :da, doneBy = :db, updatedAt = :now, photoFlagged = :pf REMOVE flaggedKey',
         {
           ':s': STATUS.DONE,
           ':p': {
@@ -444,6 +444,7 @@ const handle = async (event) => {
           },
           ':da': new Date().toISOString(),
           ':db': userId,
+          ':pf': false,
           ':now': new Date().toISOString(),
         },
         { '#status': 'status' }

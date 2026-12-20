@@ -91,7 +91,7 @@ export function InboxScreen() {
               <button onClick={() => ev && navigate(`/events/${evId}`)} disabled={!ev}
                 className="w-full flex items-center gap-2 mb-2 px-1 text-left group">
                 <span className="w-7 h-7 rounded-lg flex items-center justify-center text-sm" style={{ background: th.gradient }}>{th.emoji}</span>
-                <span className="font-bold text-gray-900 flex-1 truncate">{ev?.name || (evId === '_' ? 'Milkar' : 'An event you left')}</span>
+                <span className="font-bold text-gray-900 flex-1 truncate">{ev?.name || (evId === '_' ? 'Milkar' : (items.find((n) => n.metadata?.eventName)?.metadata?.eventName as string | undefined) || 'An event you left')}</span>
                 {ev && <ChevronRight size={16} className="text-gray-300 group-hover:text-gray-500" />}
               </button>
               <div className="card divide-y divide-gray-50 overflow-hidden">

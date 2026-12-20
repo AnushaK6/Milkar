@@ -1,12 +1,10 @@
 const { BedrockRuntimeClient, InvokeModelCommand } = require('@aws-sdk/client-bedrock-runtime');
 const { ok, err, getUserId, db, translateText, detectLanguage } = require('/opt/nodejs/utils');
 
-// Try the project region first; fall back to us-east-1 (historically where Nova
-// model access was enabled). Whichever answers first is cached.
+// Bedrock runs in the project's own Region only: the project can't make
+// cross-Region calls. (Nova Lite must be enabled in this Region.)
 const REGION = process.env.REGION || 'ap-southeast-2';
-const bedrockClients = [REGION, 'us-east-1']
-  .filter((r, i, a) => a.indexOf(r) === i)
-  .map((r) => ({ region: r, client: new BedrockRuntimeClient({ region: r }) }));
+const bedrockClients = [{ region: REGION, client: new BedrockRuntimeClient({ region: REGION }) }];
 
 const invokeNova = async (systemPrompt, userMessage, maxTokens = 500) => {
   const body = JSON.stringify({
@@ -215,15 +213,19 @@ const parseAnyLanguage = async (rawText, offsetMin, { language, eventStart } = {
   };
 };
 
+// Crisp points without AI: sentences first; a long run-on sentence is split
+// at its clauses ("…, then …", ";", " - "). Each point is cut at a word.
+const clip = (s, n = 90) => (s.length <= n ? s : `${s.slice(0, n).replace(/\s+\S*$/, '')}…`);
 const summarizeFallback = (text) => {
-  const sentences = (text || '')
-    .split(/(?<=[.!?।])\s+|\n+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const bullets = sentences.slice(0, 4).map((s) =>
-    s.length > 90 ? s.slice(0, 87) + '…' : s.replace(/[.।]$/, '')
-  );
-  return bullets.length ? bullets : [String(text || '').slice(0, 90)];
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  let parts = clean.split(/(?<=[.!?।])\s+/).map((s) => s.trim()).filter(Boolean);
+  if (parts.length < 2 && clean.length > 90) {
+    parts = clean.split(/\s*(?:;|,\s*(?:and\s+)?then\s+|\s+-\s+|,\s+(?:and|also|plus)\s+|\s+and (?:then|also)\s+|,\s+(?=[A-Za-z\u0900-\u097F]{3,}))\s*/i)
+      .map((s) => s.trim()).filter((s) => s.length > 2);
+  }
+  const bullets = parts.slice(0, 4).map((s) => clip(s.replace(/[.।]$/, '')))
+    .map((s) => s.charAt(0).toUpperCase() + s.slice(1));
+  return bullets.length ? bullets : [clip(clean)];
 };
 
 exports.handler = async (event) => {
@@ -326,33 +328,85 @@ Respond with a JSON array of strings: ["point 1", "point 2", ...]`;
       });
 
       const tasks = (tasksRes.Items || []).filter((t) => t.status !== 'cancelled');
-      const openTasks = tasks.filter((t) => t.status === 'open' || t.status === 'help_requested');
+      const now = Date.now();
+      const due = (t) => (t.deadline ? Date.parse(t.deadline) : NaN);
+      const FINISHED = new Set(['done', 'approved', 'needs_fixing']);
+      const openTasks = tasks.filter((t) => t.status === 'open' || t.status === 'help_requested'
+        || (t.status === 'escalated' && (t.claimedCount || 0) < (t.peopleNeeded || 1)));
       const doneTasks = tasks.filter((t) => t.status === 'approved');
-      const inProgressTasks = tasks.filter((t) => t.status === 'claimed');
+      const reviewTasks = tasks.filter((t) => t.status === 'done');
+      const inProgressTasks = tasks.filter((t) => ['claimed', 'help_requested', 'escalated'].includes(t.status) && (t.claimedCount || 0) > 0);
+      const lateTasks = tasks.filter((t) => !FINISHED.has(t.status) && due(t) < now);
+      const soonTasks = tasks.filter((t) => !FINISHED.has(t.status) && due(t) >= now && due(t) < now + 24 * 3600 * 1000)
+        .sort((a, b) => due(a) - due(b));
+      const imOn = tasks.filter((t) => t.claimedBy?.includes(userId) && !FINISHED.has(t.status));
+      const iPosted = tasks.filter((t) => t.createdBy === userId && !['approved', 'needs_fixing'].includes(t.status));
       const myTasks = tasks.filter((t) => t.claimedBy?.includes(userId) || t.createdBy === userId);
 
-      const listTitles = (arr) => arr.slice(0, 5).map((t) => `"${t.title}"`).join(', ') || 'none';
+      // Latest announcements (pinned first) — the "what's happening" part
+      let announcements = [];
+      try {
+        const r = await db.query({
+          TableName: process.env.UPDATES_TABLE, IndexName: 'eventId-createdAt-index',
+          KeyConditionExpression: 'eventId = :eid', FilterExpression: '#type = :t',
+          ExpressionAttributeValues: { ':eid': eventId, ':t': 'ANNOUNCEMENT' },
+          ExpressionAttributeNames: { '#type': 'type' }, ScanIndexForward: false, Limit: 50,
+        });
+        announcements = (r.Items || []).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned)).slice(0, 3);
+      } catch (e) { console.warn('announcements unavailable for chat:', e.name); }
 
-      const eventContext = `Event: ${ev.Item?.name} on ${ev.Item?.date} at ${ev.Item?.place || 'TBD'}
+      const listTitles = (arr) => arr.slice(0, 5).map((t) => `"${t.title}"`).join(', ') || 'none';
+      // Times in the asker's timezone (the app sends its UTC offset; IST by default)
+      const tz = Number.isFinite(Number(body.tzOffset)) ? Number(body.tzOffset) : -330;
+      const when = (t) => { try { return new Date(due(t) - tz * 60000).toLocaleString('en-IN', { weekday: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }); } catch { return ''; } };
+      const evDates = [ev.Item?.startDate || ev.Item?.date, ev.Item?.endDate].filter(Boolean);
+      const dateText = evDates.length === 2 && evDates[0] !== evDates[1] ? `${evDates[0]} to ${evDates[1]}` : evDates[0] || 'a date to be confirmed';
+
+      const eventContext = `Event: ${ev.Item?.name} on ${dateText} at ${ev.Item?.place || 'TBD'}
 Total tasks: ${tasks.length}
 Needs people (${openTasks.length}): ${listTitles(openTasks)}
 In progress (${inProgressTasks.length}): ${listTitles(inProgressTasks)}
+Late (${lateTasks.length}): ${listTitles(lateTasks)}
+Due in the next 24 hours (${soonTasks.length}): ${listTitles(soonTasks)}
+Waiting for review: ${reviewTasks.length}
 Done/approved: ${doneTasks.length}
-Your tasks (${myTasks.length}): ${listTitles(myTasks)}`;
+The user is on (${imOn.length}): ${listTitles(imOn)}
+The user posted (${iPosted.length}): ${listTitles(iPosted)}
+Latest announcements: ${announcements.map((a) => `"${String(a.text || '').slice(0, 120)}"${a.pinned ? ' (pinned)' : ''}`).join('; ') || 'none'}`;
+
+      // Questions in other languages are matched in English
+      const viewer = (await db.get(process.env.USERS_TABLE, { userId })).Item;
+      const asked = await translateText(String(message).slice(0, 500), 'en', 'auto', viewer?.preferredLanguage).catch(() => message);
 
       const fallbackReply = () => {
-        const q = (message || '').toLowerCase();
-        if (/needs people|open|unclaimed|help/.test(q))
-          return `${openTasks.length} task(s) still need people: ${listTitles(openTasks)}. Tap one to claim it.`;
-        if (/progress|claimed|ongoing/.test(q))
+        const q = `${asked} ${message}`.toLowerCase();
+        if (/late|overdue|behind|missed|delay/.test(q))
+          return lateTasks.length
+            ? `${lateTasks.length} task(s) are past their deadline: ${listTitles(lateTasks)}.`
+            : 'Nothing is late right now. 👍';
+        if (/today|soon|next|upcoming|due|deadline|urgent/.test(q))
+          return soonTasks.length
+            ? `Due in the next 24 hours: ${soonTasks.slice(0, 5).map((t) => `"${t.title}" (${when(t)})`).join(', ')}.`
+            : 'Nothing is due in the next 24 hours.';
+        if (/\bmy\b|mine|\bme\b|i'm on|am i|should i|i posted/.test(q))
+          return `You're on ${imOn.length} task(s): ${listTitles(imOn)}. You posted ${iPosted.length} still open: ${listTitles(iPosted)}.${reviewTasks.some((t) => t.createdBy === userId) ? ' Some of yours are waiting for your review.' : ''}`;
+        if (/review|check|waiting|approve/.test(q))
+          return `${reviewTasks.length} task(s) are marked done and waiting for review: ${listTitles(reviewTasks)}.`;
+        if (/needs people|need people|open|unclaimed|help|spot|free|volunteer|take/.test(q))
+          return openTasks.length
+            ? `${openTasks.length} task(s) still need people: ${listTitles(openTasks)}. Open one to take it.`
+            : 'Every task has its people right now. 🎉';
+        if (/progress|claimed|ongoing|working/.test(q))
           return `${inProgressTasks.length} task(s) are in progress: ${listTitles(inProgressTasks)}.`;
-        if (/done|complete|approved/.test(q))
-          return `${doneTasks.length} task(s) are done and approved so far.`;
-        if (/my task|mine/.test(q))
-          return `You are involved in ${myTasks.length} task(s): ${listTitles(myTasks)}.`;
-        if (/when|where|date|place|event/.test(q))
-          return `"${ev.Item?.name}" is on ${ev.Item?.date} at ${ev.Item?.place || 'a place to be confirmed'}. So far: ${tasks.length} tasks, ${openTasks.length} needing people, ${doneTasks.length} approved.`;
-        return `Here's where things stand: ${tasks.length} tasks total — ${openTasks.length} need people, ${inProgressTasks.length} in progress, ${doneTasks.length} approved. Ask me about "needs people", "progress", or "my tasks".`;
+        if (/done|complete|finished|approved/.test(q))
+          return `${doneTasks.length} task(s) are done and approved so far, and ${reviewTasks.length} are waiting for review.`;
+        if (/announce|news|pinned|update|happening|notice/.test(q))
+          return announcements.length
+            ? `Latest announcements: ${announcements.map((a) => `"${String(a.text || '').slice(0, 100)}"${a.pinned ? ' 📌' : ''}`).join(' · ')}`
+            : 'No announcements yet.';
+        if (/when|where|date|place|venue|event/.test(q))
+          return `"${ev.Item?.name}" is on ${dateText} at ${ev.Item?.place || 'a place to be confirmed'}. So far: ${tasks.length} tasks, ${openTasks.length} needing people, ${doneTasks.length} approved.`;
+        return `Here's where things stand: ${tasks.length} tasks — ${openTasks.length} need people, ${inProgressTasks.length} in progress, ${lateTasks.length} late, ${doneTasks.length} approved. Try "what's late?", "what am I on?" or "what needs people?".`;
       };
 
       try {

@@ -12,6 +12,7 @@ export interface User {
   preferredLanguage: string;
   phoneVisibility: 'admins' | 'all' | 'none';
   kudosCount?: number;
+  notifPrefs?: { emailEnabled?: boolean; reminderEnabled?: boolean };
 }
 
 export interface Event {

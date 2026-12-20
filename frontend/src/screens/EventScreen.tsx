@@ -3,7 +3,9 @@ import { OccasionDecor } from '../components/OccasionDecor';
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Plus, Bell, Settings, Share2, Trophy, Flag, Hourglass, ChevronDown, ChevronUp } from 'lucide-react';
+import { ArrowLeft, Plus, Bell, Settings, Share2, Trophy, Flag, Hourglass, ChevronDown, ChevronUp, Sparkles, Trash2 } from 'lucide-react';
+import { DeleteEventDialog } from '../components/DeleteEventDialog';
+import { AskMilkar } from '../components/AskMilkar';
 import { confetti } from '../lib/confetti';
 import { useNow } from '../lib/useNow';
 import { LanguageMenu } from '../components/LanguageMenu';
@@ -56,9 +58,11 @@ export function EventScreen() {
   const setFilters = (f: TaskFilterState) => { setFiltersState(f); sessionStorage.setItem(filterKey, JSON.stringify(f)); };
   const [showFilters, setShowFilters] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
+  const [showAsk, setShowAsk] = useState(false);
   const [showEditEvent, setShowEditEvent] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
   const [showEndConfirm, setShowEndConfirm] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
   const { data: event, refetch: refetchEvent } = useQuery({
     queryKey: ['event', eventId],
@@ -166,6 +170,11 @@ export function EventScreen() {
               <p className="text-white/80 text-xs truncate">{dateRange} {event?.place && `· ${event.place}`}</p>
               {event && <p className="text-white/90 text-xs sm:text-sm mt-0.5 truncate" style={{ fontFamily: 'var(--font-display)' }}>{occasion.emoji} {occasion.tagline}</p>}
             </div>
+            {event && approvedMember && (
+              <button onClick={() => setShowAsk(true)} className="p-2 glass-chip flex items-center gap-1" title="Ask Milkar">
+                <Sparkles size={16} /><span className="hidden sm:inline text-xs font-semibold pr-0.5">Ask Milkar</span>
+              </button>
+            )}
             <button onClick={() => setShowNotifications(true)} className="relative p-2 glass-chip">
               <Bell size={16} />
               {unreadHere > 0 && <span className="absolute -top-1 -right-1 bg-amber-400 text-amber-950 font-bold text-[10px] rounded-full px-1.5 min-w-[18px]">{unreadHere > 9 ? '9+' : unreadHere}</span>}
@@ -202,6 +211,11 @@ export function EventScreen() {
               {event?.role === 'creator' && !ended && (
                 <button onClick={() => setShowEndConfirm(true)} className="text-xs bg-white text-rose-600 hover:bg-rose-50 px-2.5 py-1 rounded-full font-semibold flex items-center gap-1" title={t('endEvent')}>
                   <Flag size={12} /> {t('endEvent')}
+                </button>
+              )}
+              {event?.role === 'creator' && (
+                <button onClick={() => setShowDeleteConfirm(true)} className="text-xs glass-chip px-2.5 py-1 font-semibold flex items-center gap-1" title="Delete event">
+                  <Trash2 size={12} /> Delete event
                 </button>
               )}
             </div>
@@ -341,6 +355,7 @@ export function EventScreen() {
       )}
 
       {showNotifications && <NotificationDrawer eventId={eventId} onClose={() => setShowNotifications(false)} />}
+      {showAsk && eventId && <AskMilkar eventId={eventId} eventName={event?.name} onClose={() => setShowAsk(false)} />}
       {showEditEvent && event && (
         <EventEditModal
           event={event}
@@ -381,6 +396,8 @@ export function EventScreen() {
           </div>
         </div>
       )}
+
+      {showDeleteConfirm && event && <DeleteEventDialog event={event} onClose={() => setShowDeleteConfirm(false)} />}
 
       <BottomNav eventId={eventId!} active="tasks" />
     </div>

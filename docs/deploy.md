@@ -48,14 +48,14 @@ limit to 50,000 characters per day, deploy with a contact email:
 
 The AI features (task autofill, chatbot, thank-you notes) use Amazon Nova Lite.
 
-1. Open the AWS Console and switch region to **US East (N. Virginia) — us-east-1**
-   *(Nova Lite is only available in us-east-1)*
+1. Open the AWS Console in your project's Region (**Asia Pacific (Sydney) — ap-southeast-2**).
+   Milkar calls Bedrock only in this Region: a project can't make cross-Region calls.
 2. Go to **Amazon Bedrock** → **Model access** (left sidebar)
 3. Click **Modify model access**
 4. Tick **Amazon Nova Lite** (and Nova Pro if you want)
 5. Click **Next → Submit**
 
-Access is granted instantly. Switch back to **Asia Pacific (Sydney) — ap-southeast-2** when done.
+If Nova Lite isn't offered in your Region, the app keeps using its built-in fallbacks (rule-based parser, chat answers and summaries, template thank-you notes).
 
 ---
 

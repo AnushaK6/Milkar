@@ -37,6 +37,8 @@ exports.handler = async (event) => {
         status: 'pending',
         createdAt: new Date().toISOString(),
         editHistory: [],
+        // expires with the rest of the event's data
+        ...(task.Item.ttl ? { ttl: task.Item.ttl } : {}),
       };
       await db.put(process.env.EXPENSES_TABLE, expense);
 

@@ -117,8 +117,8 @@ const viaAmazonTranslate = async (text, source, target) => {
 const viaBedrock = async (text, source, target) => {
   const { BedrockRuntimeClient, InvokeModelCommand } = require('@aws-sdk/client-bedrock-runtime');
   if (!bedrockClients) {
-    const regions = [...new Set([region, 'us-east-1'])];
-    bedrockClients = regions.map((r) => new BedrockRuntimeClient({ region: r }));
+    // The project's own Region only — cross-Region calls aren't allowed
+    bedrockClients = [new BedrockRuntimeClient({ region })];
   }
   const prompt = `Translate the following text from language code "${source}" to "${target}". Reply with ONLY the translation, no quotes, no explanation.\n\n${text}`;
   let lastErr;
@@ -402,9 +402,60 @@ const cleanText = (v, max = 500) => (typeof v === 'string' ? v : v == null ? '' 
   .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim().slice(0, max);
 const isIsoDate = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) && !Number.isNaN(Date.parse(v));
 
+// ─── Email copies of notifications ──────────────────────────────────────────
+// Notifications that ask something of you, or that you'd miss with the app
+// closed, are also emailed (in your language, original below) unless you
+// turned email off in Profile. Invites and thank-you notes send their own.
+const EMAIL_SUBJECTS = {
+  JOIN_REQUEST: 'Someone is asking to join',
+  JOIN_APPROVED: "You're in",
+  TASK_DONE: 'A task is ready for your review',
+  NEEDS_FIXING: 'A task needs fixing',
+  EXPENSE_REQUEST: 'A money request is waiting for you',
+  EXPENSE_DECISION: 'Your money request was answered',
+  TASK_DEADLINE_REMINDER: 'Reminder: a task is due soon',
+  TASK_UNCLAIMED_REMINDER: 'A task still needs someone',
+  TASK_OVERDUE: 'A task is overdue',
+  TASK_ESCALATED: 'Overdue task flagged',
+  SETTLE_REMINDER: 'Money still to settle',
+  OWNERSHIP_TRANSFERRED: 'You now own an event',
+  EVENT_DELETED: 'An event was deleted',
+};
+
+const notificationLink = (eventId, type, metadata = {}) => {
+  const path = type === 'EVENT_DELETED' || !eventId ? '/'
+    : metadata.taskId ? `/tasks/${metadata.taskId}`
+    : /EXPENSE|SETTLE/.test(type) ? `/events/${eventId}/money`
+    : /JOIN_REQUEST/.test(type) ? `/events/${eventId}/people`
+    : `/events/${eventId}`;
+  return `${APP_URL()}/#${path}`;
+};
+
+const emailNotification = async (userId, eventId, type, message, metadata = {}) => {
+  const user = (await db.get(process.env.USERS_TABLE, { userId })).Item;
+  if (!user?.email || user.notifPrefs?.emailEnabled === false) return;
+  const ev = eventId && type !== 'EVENT_DELETED'
+    ? (await db.get(process.env.EVENTS_TABLE, { eventId }).catch(() => ({}))).Item : null;
+  const eventName = ev?.name || metadata.eventName || '';
+  const lang = user.preferredLanguage || 'en';
+  const heading = EMAIL_SUBJECTS[type];
+  const [text, title] = lang === 'en' ? [message, heading] : await Promise.all([
+    translateText(message, lang, 'en').catch(() => message),
+    translateText(heading, lang, 'en').catch(() => heading),
+  ]);
+  const lines = [escapeHtml(text)];
+  if (text !== message) lines.push(`<span style="color:#6b7280;font-size:13px">${escapeHtml(message)}</span>`);
+  await sendEmail(user.email, eventName ? `${title} · ${eventName}` : title, emailLayout({
+    heading: escapeHtml(title), lines,
+    cta: { label: 'Open Milkar', url: notificationLink(eventId, type, metadata) },
+    footer: 'You can turn these emails off in Milkar → Profile → Email.',
+  }));
+};
+
 // ─── Store an in-app notification ────────────────────────────────────────────
 // Pass metadata.actorId (the user who caused the notification) and the actor
-// never gets notified about their own action.
+// never gets notified about their own action. Types in EMAIL_SUBJECTS are also
+// emailed; pass metadata.noEmail to skip that.
 const storeNotification = async (userId, eventId, type, message, metadata = {}) => {
   if (!userId) return;
   if (metadata.actorId && metadata.actorId === userId) return;
@@ -418,6 +469,10 @@ const storeNotification = async (userId, eventId, type, message, metadata = {}) 
     updateId, userId, eventId, type, message, metadata,
     read: false, createdAt: new Date().toISOString(), ttl: eventTtl,
   });
+  if (EMAIL_SUBJECTS[type] && !metadata.noEmail) {
+    await emailNotification(userId, eventId, type, message, metadata)
+      .catch((e) => console.warn('notification email failed:', e.message));
+  }
 };
 
 // ─── Get event members' languages ────────────────────────────────────────────

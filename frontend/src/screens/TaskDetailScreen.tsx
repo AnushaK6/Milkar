@@ -4,7 +4,7 @@ import { VoiceTranscript } from '../components/VoiceTranscript';
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, CheckCircle, XCircle, MessageCircle, DollarSign, ChevronDown, ChevronUp, Pencil, Users, Minus, Plus, Send, HandHelping } from 'lucide-react';
+import { ArrowLeft, CheckCircle, XCircle, MessageCircle, DollarSign, ChevronDown, ChevronUp, Pencil, Users, Minus, Plus, Send, HandHelping, Sparkles } from 'lucide-react';
 import { formatDistanceToNow, format } from 'date-fns';
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
@@ -106,6 +106,14 @@ export function TaskDetailScreen() {
     setFixPriority(task.priority); setShowFixForm(true);
   };
 
+  // Crisp points for a long description, in the viewer's language
+  const [summary, setSummary] = useState<string[] | null>(null);
+  const summarizeM = useMutation({
+    mutationFn: () => api.post<{ bullets: string[] }>('/ai/summarize', { text: task ? displayField(task, 'description') : '' }),
+    onSuccess: (r) => setSummary(r.bullets?.length ? r.bullets : null),
+    onError: (e: Error) => toast.error(e.message),
+  });
+
   // ── Mutations ──────────────────────────────────────────────────────────────
   const claimM = useMutation({ mutationFn: () => api.post(`/tasks/${taskId}/claim`), onSuccess: () => { toast.success("You're on it! 🙌"); confetti({ count: 60 }); refetch(); }, onError: (e: Error) => toast.error(e.message) });
   const helpM = useMutation({
@@ -114,6 +122,13 @@ export function TaskDetailScreen() {
     onError: (e: Error) => toast.error(e.message),
   });
   const releaseM = useMutation({ mutationFn: () => api.post(`/tasks/${taskId}/release`), onSuccess: () => { toast.success('Spot freed up'); refetch(); }, onError: (e: Error) => toast.error(e.message) });
+
+  // The proof the poster asked for must be there before it can be marked done
+  const proofMissing = !task ? null
+    : task.proofType === 'photo' && !proofAttachments.some((a) => a.kind === 'proof') ? 'This task needs a photo as proof — add one above.'
+    : task.proofType === 'voice' && !proofAttachments.some((a) => a.kind === 'voice') ? 'This task needs a voice note as proof — record one above.'
+    : task.proofType === 'note' && !proofNote.trim() ? 'This task needs a short note about what you did.'
+    : null;
 
   const doneM = useMutation({
     mutationFn: async () => {
@@ -219,6 +234,21 @@ export function TaskDetailScreen() {
         {/* Core details */}
         <div className="card p-4 space-y-3">
           {task.description && <p className="text-gray-700 whitespace-pre-line">{displayField(task, 'description')}</p>}
+          {task.description && displayField(task, 'description').length > 140 && (
+            summary ? (
+              <div className="bg-violet-50/70 border border-violet-100 rounded-xl px-3 py-2.5">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-violet-700 mb-1 flex items-center gap-1"><Sparkles size={12} /> In short</p>
+                <ul className="list-disc pl-4 space-y-0.5 text-sm text-gray-800" data-notranslate>
+                  {summary.map((b, i) => <li key={i}>{b}</li>)}
+                </ul>
+              </div>
+            ) : (
+              <button type="button" onClick={() => summarizeM.mutate()} disabled={summarizeM.isPending}
+                className="text-xs font-semibold text-violet-700 bg-violet-50 hover:bg-violet-100 rounded-full px-3 py-1.5 flex items-center gap-1 disabled:opacity-60">
+                <Sparkles size={12} /> {summarizeM.isPending ? 'Summarising…' : 'Summarise'}
+              </button>
+            )
+          )}
           {originalField(task, 'description') && (
             <p className="text-xs text-gray-400 border-l-2 border-gray-200 pl-2"><span className="uppercase tracking-wide text-[10px] font-semibold mr-1">{t('original')}:</span><span data-notranslate>{originalField(task, 'description')}</span></p>
           )}
@@ -370,7 +400,8 @@ export function TaskDetailScreen() {
             <textarea className="input resize-none h-20" placeholder="Add a note about what you did..." value={proofNote} onChange={(e) => setProofNote(e.target.value)} />
             <AttachmentPicker eventId={task.eventId} taskId={task.taskId} value={proofAttachments} onChange={setProofAttachments}
               onTranscript={(tx) => setProofNote((n) => (n ? `${n} ${tx}` : tx))} />
-            <button onClick={() => doneM.mutate()} disabled={doneM.isPending} className="btn-primary w-full">{doneM.isPending ? 'Submitting…' : 'Submit as done'}</button>
+            {proofMissing && <p className="text-xs text-amber-700 bg-amber-50 rounded-lg px-2.5 py-1.5">{proofMissing}</p>}
+            <button onClick={() => doneM.mutate()} disabled={doneM.isPending || !!proofMissing} className="btn-primary w-full">{doneM.isPending ? 'Submitting…' : 'Submit as done'}</button>
           </div>
         )}
 
@@ -398,8 +429,8 @@ export function TaskDetailScreen() {
                 <ListenButton tone="light" iconOnly text={task.proof.displayNote || task.proof.note} gender={task.proof.voiceGender} speakerId={task.claimedBy?.[0]} />
               </div>
             )}
-            {task.proof.photoUrl && (isApprover || !task.photoFlagged) && <MediaPreview fileUrl={task.proof.photoUrl} kind="image" fileName="Proof photo" className="mt-1" />}
-            {task.photoFlagged && !isApprover && <p className="text-xs text-orange-600">Photo pending admin review</p>}
+            {/* Pictures of people are hidden or shown by the server; the poster/organisers get "OK to show" */}
+            {task.proof.photoUrl && <MediaPreview fileUrl={task.proof.photoUrl} kind="image" fileName="Proof photo" className="mt-1" onCleared={() => refetch()} />}
             {task.proof.voiceNoteUrl && <MediaPreview fileUrl={task.proof.voiceNoteUrl} kind="audio" fileName="Voice note" className="mt-1" />}
             {task.proof.transcript && task.proof.transcript !== task.proof.note && (
               <VoiceTranscript original={task.proof.transcript} translated={task.proof.displayTranscript} gender={task.proof.voiceGender} />

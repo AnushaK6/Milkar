@@ -121,6 +121,7 @@ export class MilkarStack extends cdk.Stack {
       tableName: 'milkar-events',
       partitionKey: { name: 'eventId', type: dynamodb.AttributeType.STRING },
       billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      timeToLiveAttribute: 'ttl', // event data expires ~6 months after the event
       removalPolicy: cdk.RemovalPolicy.RETAIN,
     });
 
@@ -129,6 +130,7 @@ export class MilkarStack extends cdk.Stack {
       partitionKey: { name: 'eventId', type: dynamodb.AttributeType.STRING },
       sortKey: { name: 'userId', type: dynamodb.AttributeType.STRING },
       billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      timeToLiveAttribute: 'ttl', // event data expires ~6 months after the event
       removalPolicy: cdk.RemovalPolicy.RETAIN,
     });
     membersTable.addGlobalSecondaryIndex({
@@ -199,6 +201,7 @@ export class MilkarStack extends cdk.Stack {
       tableName: 'milkar-expenses',
       partitionKey: { name: 'expenseId', type: dynamodb.AttributeType.STRING },
       billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      timeToLiveAttribute: 'ttl', // event data expires ~6 months after the event
       removalPolicy: cdk.RemovalPolicy.RETAIN,
     });
     expensesTable.addGlobalSecondaryIndex({
@@ -266,8 +269,14 @@ export class MilkarStack extends cdk.Stack {
       resources: ['*'],
     }));
     lambdaRole.addToPolicy(new iam.PolicyStatement({
-      actions: ['s3:GetObject', 's3:PutObject', 's3:DeleteObject'],
+      // Tagging: a picture's face-check result is kept in its S3 tags
+      actions: ['s3:GetObject', 's3:PutObject', 's3:DeleteObject', 's3:GetObjectTagging', 's3:PutObjectTagging'],
       resources: [`${mediaBucket.bucketArn}/*`],
+    }));
+    lambdaRole.addToPolicy(new iam.PolicyStatement({
+      // Deleting an event removes its files (events/<eventId>/...)
+      actions: ['s3:ListBucket'],
+      resources: [mediaBucket.bucketArn],
     }));
     lambdaRole.addToPolicy(new iam.PolicyStatement({
       actions: [
@@ -360,66 +369,55 @@ export class MilkarStack extends cdk.Stack {
       },
     });
 
+    // Task lifecycle: a loop of check → (act | wait) → check. The scheduler
+    // Lambda decides each turn from the task as it is now (see
+    // backend/layers/shared/nodejs/lifecycle.js), so claims, edits, re-dated
+    // deadlines and cancellations are always respected.
     const checkTask = new sfnTasks.LambdaInvoke(this, 'CheckTaskStatus', {
       lambdaFunction: schedulerFn,
-      payload: sfn.TaskInput.fromObject({
-        action: 'CHECK_STATUS',
-        'taskId.$': '$.taskId',
-        'eventId.$': '$.eventId',
-      }),
-      resultPath: '$.checkResult',
+      // The execution input ({ taskId, eventId, runId }) is passed whole, so a
+      // run started without a runId still works.
+      payload: sfn.TaskInput.fromObject({ action: 'CHECK_STATUS', 'execInput.$': '$$.Execution.Input' }),
+      payloadResponseOnly: true,
+      resultPath: '$.check',
     });
+    checkTask.addRetry({ errors: ['States.ALL'], maxAttempts: 3, interval: cdk.Duration.seconds(5), backoffRate: 2 });
 
-    const sendReminder = new sfnTasks.LambdaInvoke(this, 'SendReminder', {
-      lambdaFunction: schedulerFn,
-      payload: sfn.TaskInput.fromObject({
-        action: 'SEND_REMINDER',
-        'taskId.$': '$.taskId',
-        'eventId.$': '$.eventId',
-      }),
-      resultPath: sfn.JsonPath.DISCARD,
-    });
+    const lifecycleAction = (id: string, action: string) => {
+      const step = new sfnTasks.LambdaInvoke(this, id, {
+        lambdaFunction: schedulerFn,
+        payload: sfn.TaskInput.fromObject({ action, 'execInput.$': '$$.Execution.Input' }),
+        payloadResponseOnly: true,
+        resultPath: sfn.JsonPath.DISCARD,
+      });
+      // Each milestone flag is set once (conditional write), so a retry never
+      // sends the same notification twice.
+      step.addRetry({ errors: ['States.ALL'], maxAttempts: 3, interval: cdk.Duration.seconds(5), backoffRate: 2 });
+      return step;
+    };
 
-    const escalate = new sfnTasks.LambdaInvoke(this, 'Escalate', {
-      lambdaFunction: schedulerFn,
-      payload: sfn.TaskInput.fromObject({
-        action: 'ESCALATE',
-        'taskId.$': '$.taskId',
-        'eventId.$': '$.eventId',
-      }),
-      resultPath: sfn.JsonPath.DISCARD,
-    });
-
-    const done = new sfn.Succeed(this, 'TaskComplete');
-
-    const waitForClaim = new sfn.Wait(this, 'WaitForClaim', {
-      time: sfn.WaitTime.secondsPath('$.waitSeconds'),
-    });
-
-    const waitAfterReminder = new sfn.Wait(this, 'WaitAfterReminder', {
-      time: sfn.WaitTime.duration(cdk.Duration.hours(1)),
-    });
-
-    // A second wait used by the loop-back in the otherwise branch (CDK doesn't allow
-    // the same state node to have .next() called on it twice)
-    const waitAgain = new sfn.Wait(this, 'WaitAgain', {
-      time: sfn.WaitTime.duration(cdk.Duration.hours(2)),
+    const waitForNext = new sfn.Wait(this, 'WaitForNextMilestone', {
+      time: sfn.WaitTime.secondsPath('$.check.waitSeconds'),
     });
 
     const route = new sfn.Choice(this, 'RouteByStatus')
-      .when(sfn.Condition.stringEquals('$.checkResult.Payload.status', 'SEND_REMINDER'),
-        sendReminder.next(waitAfterReminder).next(checkTask))
-      .when(sfn.Condition.stringEquals('$.checkResult.Payload.status', 'ESCALATE'),
-        escalate.next(done))
-      .when(sfn.Condition.stringEquals('$.checkResult.Payload.status', 'DONE'), done)
-      .otherwise(waitAgain.next(checkTask));
-
-    const definition = waitForClaim.next(checkTask).next(route);
+      .when(sfn.Condition.stringEquals('$.check.status', 'WAIT'), waitForNext.next(checkTask))
+      .when(sfn.Condition.stringEquals('$.check.status', 'SEND_APPROACHING'),
+        lifecycleAction('SendApproaching', 'SEND_APPROACHING').next(checkTask))
+      .when(sfn.Condition.stringEquals('$.check.status', 'SEND_REMINDER'),
+        lifecycleAction('SendReminder', 'SEND_REMINDER').next(checkTask))
+      .when(sfn.Condition.stringEquals('$.check.status', 'ESCALATE'),
+        lifecycleAction('Escalate', 'ESCALATE').next(checkTask))
+      .when(sfn.Condition.stringEquals('$.check.status', 'ESCALATE_ADMINS'),
+        lifecycleAction('EscalateToAdmins', 'ESCALATE_ADMINS').next(checkTask))
+      .otherwise(new sfn.Succeed(this, 'TaskComplete'));
 
     const stateMachine = new sfn.StateMachine(this, 'TaskLifecycle', {
       stateMachineName: 'milkar-task-lifecycle',
-      definitionBody: sfn.DefinitionBody.fromChainable(definition),
-      timeout: cdk.Duration.days(7),
+      definitionBody: sfn.DefinitionBody.fromChainable(checkTask.next(route)),
+      // Standard workflows can run for a year; waits cost nothing, so tasks
+      // with deadlines weeks or months away still get their reminders.
+      timeout: cdk.Duration.days(365),
     });
 
     // ─── Event wrap-up workflow (Step Functions) ─────────────────────────
@@ -454,17 +452,34 @@ export class MilkarStack extends cdk.Stack {
       resultPath: sfn.JsonPath.DISCARD,
     });
     wrapEach.itemProcessor(wrapMember);
+    // Money reminders: one at the end, then again after 3, 7 and 14 days while
+    // anything is still unsettled (the Lambda decides; see functions/wrapup).
+    const firstMoneyRound = new sfn.Pass(this, 'WrapUpFirstMoneyRound', {
+      result: sfn.Result.fromNumber(0), resultPath: '$.round',
+    });
     const wrapSettle = new sfnTasks.LambdaInvoke(this, 'WrapUpMoneyReminders', {
       lambdaFunction: wrapupFn,
-      payload: sfn.TaskInput.fromObject({ action: 'settle', 'eventId.$': '$.eventId' }),
+      payload: sfn.TaskInput.fromObject({ action: 'settle', 'eventId.$': '$.eventId', 'round.$': '$.round' }),
       payloadResponseOnly: true,
+      resultPath: '$.settle',
     });
     wrapSettle.addRetry({ errors: ['States.ALL'], maxAttempts: 2 });
+    const waitToRemindAgain = new sfn.Wait(this, 'WrapUpWaitToRemindAgain', {
+      time: sfn.WaitTime.secondsPath('$.settle.waitSeconds'),
+    });
+    const nextMoneyRound = new sfn.Pass(this, 'WrapUpNextMoneyRound', {
+      inputPath: '$.settle.nextRound', resultPath: '$.round',
+    });
+    const remindAgain = new sfn.Choice(this, 'WrapUpRemindAgain?')
+      .when(sfn.Condition.booleanEquals('$.settle.again', true),
+        waitToRemindAgain.next(nextMoneyRound).next(wrapSettle))
+      .otherwise(new sfn.Succeed(this, 'WrapUpDone'));
     const wrapupMachine = new sfn.StateMachine(this, 'EventWrapUp', {
       stateMachineName: 'milkar-event-wrapup',
       definitionBody: sfn.DefinitionBody.fromChainable(
-        wrapPrepare.next(wrapEach).next(wrapSettle).next(new sfn.Succeed(this, 'WrapUpDone'))),
-      timeout: cdk.Duration.minutes(30),
+        wrapPrepare.next(wrapEach).next(firstMoneyRound).next(wrapSettle).next(remindAgain)),
+      // Long enough for the last repeat reminder (3 + 7 + 14 days)
+      timeout: cdk.Duration.days(30),
     });
 
     // Add STATE_MACHINE_ARN to all Lambda env after it's created
@@ -677,6 +692,7 @@ export class MilkarStack extends cdk.Stack {
     addRoute(apigwv2.HttpMethod.GET,    '/media/presign',             mediaFn);
     addRoute(apigwv2.HttpMethod.POST,   '/media/process',             mediaFn);
     addRoute(apigwv2.HttpMethod.POST,   '/media/check',               mediaFn);
+    addRoute(apigwv2.HttpMethod.POST,   '/media/clear',               mediaFn);
 
     // Voice
     addRoute(apigwv2.HttpMethod.POST,   '/voice/transcribe',          voiceFn);

@@ -36,6 +36,15 @@ export function ProfileScreen() {
     onError: (e: Error) => toast.error(e.message),
   });
 
+  // Email copies of reminders, reviews, join requests and money requests
+  const [emailOn, setEmailOn] = useState(user?.notifPrefs?.emailEnabled !== false);
+  const emailMutation = useMutation({
+    mutationFn: (on: boolean) => api.put('/notifications/preferences', { emailEnabled: on, reminderEnabled: user?.notifPrefs?.reminderEnabled !== false }),
+    onMutate: (on) => setEmailOn(on),
+    onSuccess: (_r, on) => { toast.success(on ? "We'll email you too" : 'Emails turned off — you will still see everything in the app'); refreshUser(); },
+    onError: (e: Error, on) => { setEmailOn(!on); toast.error(e.message); },
+  });
+
   const deleteMutation = useMutation({
     mutationFn: () => api.delete('/profile'),
     onSuccess: () => { toast.success('Account deleted'); signOut(); },
@@ -107,6 +116,22 @@ export function ProfileScreen() {
             <p className="text-xs text-gray-500 mt-1">Organisers can always reach you. Your email is visible to people in your events.</p>
           </div>
           <PhoneVisibilityPicker value={phoneVisibility} onChange={setPhoneVisibility} />
+        </section>
+
+        {/* Email */}
+        <section className="card p-5">
+          <div className="flex items-start gap-3">
+            <Mail size={18} className="text-gray-400 mt-0.5 flex-shrink-0" />
+            <div className="flex-1">
+              <h3 className="section-title">Email</h3>
+              <p className="text-xs text-gray-500 mt-1">Also email me reminders, overdue tasks, reviews to do, join and money requests, and money still to settle. Invites and thank-you notes are always emailed.</p>
+            </div>
+            <button type="button" role="switch" aria-checked={emailOn} aria-label="Email notifications"
+              disabled={emailMutation.isPending} onClick={() => emailMutation.mutate(!emailOn)}
+              className={`relative flex-shrink-0 w-11 h-6 rounded-full transition ${emailOn ? 'bg-indigo-600' : 'bg-gray-300'} disabled:opacity-60`}>
+              <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${emailOn ? 'translate-x-5' : ''}`} />
+            </button>
+          </div>
         </section>
 
         {/* Danger zone */}

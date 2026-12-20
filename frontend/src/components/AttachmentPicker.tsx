@@ -56,8 +56,9 @@ export function AttachmentPicker({ eventId, taskId, value, onChange, compact, on
       const r = await uploadAttachment(blob, fileName, kind, eventId, taskId);
       // Pictures go through Rekognition moderation; unsafe ones are deleted
       if ((blob.type || '').startsWith('image/')) {
-        const check = await checkImage(r.key).catch(() => ({ safe: true } as { safe: boolean; reason?: string }));
+        const check = await checkImage(r.key).catch(() => ({ safe: true } as { safe: boolean; reason?: string; faces?: boolean }));
         if (!check.safe) throw new Error(check.reason || 'This picture was blocked. Please choose another.');
+        if (check.faces) toast('This photo shows people, so only the task\'s poster and organisers will see it until they OK it.', { icon: '👥', duration: 6000 });
       }
       onChange([...latest.current, { ...r, kind, fileName, localUrl: URL.createObjectURL(blob), ...extra }]);
     } catch (e) {

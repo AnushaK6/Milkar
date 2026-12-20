@@ -1,8 +1,9 @@
-import { Bell, UserPlus, UserMinus, Mail, ClipboardCheck, Wallet, PartyPopper, AlarmClock, Crown } from 'lucide-react';
+import { Bell, UserPlus, UserMinus, Mail, ClipboardCheck, Wallet, PartyPopper, AlarmClock, Crown, Trash2 } from 'lucide-react';
 import type { Notification } from './types';
 
 export const iconFor = (type: string) => {
   if (/OWNERSHIP/.test(type)) return Crown;
+  if (/DELETED/.test(type)) return Trash2;
   if (/INVITE/.test(type)) return Mail;
   if (/JOIN|PROMOTED/.test(type)) return UserPlus;
   if (/REMOVED|LEFT/.test(type)) return UserMinus;
@@ -27,6 +28,7 @@ export const DECISION_TYPES = new Set(['EVENT_INVITE', 'JOIN_REQUEST', 'EXPENSE_
 export const notifTarget = (n: Notification, eventId?: string): string | null => {
   const taskId = n.metadata?.taskId as string | undefined;
   const ev = n.eventId || eventId;
+  if (n.type === 'EVENT_DELETED') return null;
   if (n.type === 'EVENT_ENDED' && ev) return `/events/${ev}/summary`;
   if (taskId) return `/tasks/${taskId}`;
   if (/JOIN_REQUEST|MEMBER_LEFT|MEMBER_REMOVED|INVITE_ACCEPTED|INVITE_DECLINED/.test(n.type) && ev) return `/events/${ev}/people`;

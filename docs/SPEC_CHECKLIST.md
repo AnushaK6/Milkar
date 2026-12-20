@@ -1,6 +1,6 @@
 # Milkar: spec checklist
 
-Status of every feature in `spec.md`, checked against the code on 2026-12-20.
+Status of every feature in `spec.md`, checked against the code on 2026-12-20 (round 9: re-checked line by line; the reminder workflow, photo review, delete event, AI chat/summaries, email setting, required proof and data expiry were fixed).
 
 Legend: ✅ done · 🟡 partly done or working around an account limit · ⬜ not started
 
@@ -33,9 +33,10 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 | ✅ | Creator/Admin/Member permissions table | Enforced server-side in events/tasks/notifications Lambdas |
 | ✅ | Promote admins (creator + admin), demote (creator only) | `PeopleScreen` menu |
 | ✅ | Pin announcements, end event | End event is **creator only** (round-1 decision); pin is admin |
-| 🟡 | Delete event (creator only) | `DELETE /events/{id}` exists, **but there's no button in the UI** |
+| ✅ | Delete event (creator only) | **Round 9:** an extra *Delete event* button under *End event* on the event board (creator only, confirmed by typing the event's name; still offered after the event has ended). Every other event action is unchanged; *End event* is still the way to finish an event and keep its record. Deletes the event's tasks and comments, money records, announcements and notifications, member rows and its files in S3. The other members get a notice (in-app + email) |
 | ✅ | Delete my account | `ProfileScreen` → `DELETE /profile` |
 | ✅ | Notifications marked read once seen | **Round 8:** a notification counts as read after 1.2 s on screen (IntersectionObserver), sent in batches to `POST /notifications/read`. Decisions (invites, join requests, reviews, money approvals) stay unread until acted on |
+| ✅ | Email on/off | **Round 9:** Profile → *Email* switch (`PUT /notifications/preferences`). The server already honoured it; there was no switch |
 | ⬜ | OTP / phone sign-in (stretch) | |
 
 ## 2. Tasks
@@ -51,7 +52,7 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 | ✅ | Claimed / Done / Mine | **Round 3:** one board. Needs people, In progress and Done sit side by side, with an *Everything / I'm on / I posted* switch and a "For you" strip, so Mine is no longer hidden in a tab |
 | ✅ | Approved pushed to bottom with tag | Done column, faded "Approved ✓" |
 | ✅ | Edit task details, with notifications depending on state | Poster + claimers notified; deadline and headcount changes called out |
-| ✅ | Cancel task (poster/admin) | **Round 3:** UI button added (the backend already had it) |
+| ✅ | Cancel task (poster/admin) | **Round 3:** UI button added (the backend already had it). **Round 9:** a cancelled task can no longer be claimed, released or marked done (claiming one used to bring it back) |
 | ✅ | Comments thread (updates/suggestions) | Text + photo/voice/file, edit/delete, translated per viewer |
 | 🟡 | Audio-to-text | Browser speech everywhere you can record. Transcribe is kept as a fallback path |
 | ✅ | Filters | Search, status, priority, timing (late, due today, next 24 h, no deadline), people (mine, posted, unclaimed, spots open), proof, follow-ups, and 4 sorts |
@@ -62,10 +63,10 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 | | Item | Notes |
 |---|---|---|
 | ✅ | One-tap claim; shared up to headcount; "2 of 4 filled" always visible | Card shows a fill bar and avatars |
-| ✅ | DynamoDB claim lock: last spot goes to exactly one person, the other sees "just taken" | Conditional write → 409 "No spots left — just taken" |
+| ✅ | DynamoDB claim lock: last spot goes to exactly one person, the other sees "just taken" | Conditional write → 409 "No spots left — just taken". **Round 9:** the write also requires the task to still be live, and "I can't do this" (and a member leaving) is now atomic too: it removes exactly that person and decrements from the count it read, retrying if someone claimed in between (it used to overwrite the whole list) |
 | ✅ | Release ("I can't do this") reopens the spot immediately | |
 | ✅ | Request more help (how many + why) → back to Needs people, "help requested", poster notified | |
-| ✅ | Mark done with note / voice / photo / file / nothing | |
+| ✅ | Mark done with note / voice / photo / file / nothing | **Round 9:** the proof type the poster chose is enforced, in the app and on the server: a photo task needs a photo, a voice task a voice note, a note task a note |
 | ✅ | Call / contact people on the task | Call button in task detail. **Round 3:** tapping any name opens a profile card with Call, WhatsApp, Email, their tasks and kudos |
 
 ## 4. Review
@@ -82,8 +83,8 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 |---|---|---|
 | ✅ | Announcements from any member; admins pin/delete | With attachments, translated per viewer |
 | ✅ | In-app notifications | Bell drawer + Updates tab; tapping opens the task or summary. You are never notified about your own actions |
-| ✅ | Email notifications | SES (sandbox: recipients must be verified) |
-| ✅ | Reminders as deadlines approach | Step Functions + scheduler Lambda: approaching, unclaimed, deadline, escalation |
+| ✅ | Email notifications | **Round 9:** besides invites and thank-you notes, these are emailed (in the person's language, original below, with a link into the app): join requests and approvals, reviews to do, needs-fixing, money requests and decisions, deadline reminders, overdue tasks, money still to settle, ownership changes, deleted events. Off switch in Profile. SES sandbox: recipients must be verified |
+| ✅ | Reminders as deadlines approach | **Round 9 fix.** The old workflow ended an hour before the deadline, so overdue escalation almost never ran, and the 6-hour alert had no branch at all. Now `milkar-task-lifecycle` is a loop: check → act or wait until the next milestone → check. Milestones: **−6 h** "needs someone" to every member (only if nobody is on it), **−2 h** reminder (people on it + poster, or everyone if still open), **deadline** task flagged *escalated* + poster and people on it told, **+1 h** organisers told. Runs up to a year (was 7 days, so far-off deadlines got nothing). Editing a deadline restarts it (the old run stops itself); follow-up tasks get one too. Logic in `backend/layers/shared/nodejs/lifecycle.js`, tested in `backend/tests/` |
 | ✅ | Thank-you note per member from the real record | Template note now; Bedrock-written note once verified. Translated into each member's language |
 | ⬜ | SMS (optional in spec) | Spec says skip unless tested |
 
@@ -97,19 +98,19 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 | ✅ | Deadlines and headcounts never translated (structured fields) | |
 | 🟡 | Voice notes transcribed then translated | Transcript comes from browser speech on record (Transcribe is blocked); it is translated per viewer, shown with the original, and can be played back in the viewer's language |
 | ✅ | Spoken playback ("Listen") | Polly reads tasks, comments, announcements, proof notes, translated voice-note transcripts and the thank-you note. **Voice matches the speaker**: pitch is measured in the browser when a voice note is recorded (male/female), remembered per user, and used to pick Arjun (male) or Kajal (female) for Hindi/Indian English, and male/female voices for French, German, Spanish and Arabic. Chinese has only a female voice. Tamil, Telugu, Bengali and other languages Polly can't speak use the phone's voice, gender-matched where possible. Audio is cached in S3 by text+voice. **Round 8 fix:** the audio element is now started inside the tap (a silent clip), because browsers, iOS Safari especially, blocked the Polly file that arrived after the network wait. The thank-you note's audio is fetched in advance, and others are fetched on hover. If Polly can't speak the language and the phone has no voice for it, Polly reads the English original. An error shows if nothing can play |
-| 🟡 | More languages (stretch) | 8 languages selectable; quality depends on the fallback engine |
+| 🟡 | More languages (stretch) | 14 languages selectable; quality depends on the fallback engine |
 | 🟡 | "Use an i18n library" | Custom key table + DOM auto-translator instead of i18next. Same result, no extra dependency |
 
 ## 7. Reliability and privacy
 
 | | Item | Notes |
 |---|---|---|
-| ✅ | Approaching-deadline reminders | Go to all members |
-| ✅ | Quiet tasks: remind claimer → poster → admins → flag late (escalated) | |
-| ✅ | Rekognition face detection: flagged photos visible only to poster/admins | |
-| 🟡 | "Until they confirm it can be shown" | Flag hides the photo, **but there's no "OK to show" button** to clear it |
+| ✅ | Approaching-deadline reminders | 6 h before, to all members, if nobody has taken it (this alert never fired before round 9) |
+| ✅ | Quiet tasks: remind claimer → poster → admins → flag late (escalated) | **Round 9:** staged as the spec says: reminder at −2 h, at the deadline the task is flagged late and the poster (and the people on it) are told, an hour later the organisers. Reminders are by deadline, not by "no progress" |
+| ✅ | Rekognition face detection: flagged photos visible only to poster/admins | **Round 9:** every picture is checked (proof, comments, announcements, receipts), not just proof photos, and the rule is enforced on the server where read links are signed (it used to be hidden only in the app, and any member could still open the file). The result is kept in the file's S3 tags. Visible to the uploader, the task's poster and organisers. `POST /media/process` now checks the caller is in the event and the file belongs to that task |
+| ✅ | "Until they confirm it can be shown" | **Round 9:** *OK to show* under a flagged picture, for the task's poster and organisers (`POST /media/clear`). Others see "hidden until the poster or an organiser OKs it" |
 | ✅ | Edits inform affected people | |
-| ✅ | Event data expires automatically after the event | Tasks, announcements and notifications get a DynamoDB `ttl` (event date + 180 days). S3 `events/` objects (photos, receipts, voice, read-aloud audio) expire after 180 days |
+| ✅ | Event data expires automatically after the event | Tasks, announcements and notifications get a DynamoDB `ttl` (event end + 180 days). **Round 9:** the event itself, member rows and money records expire too (TTL turned on for `milkar-events`, `milkar-members`, `milkar-expenses`); changing the event's dates or ending it moves every record's expiry with it. Records written before round 9 are re-stamped the next time the event is edited or ended. S3 `events/` objects (photos, receipts, voice, read-aloud audio) expire after 180 days |
 | ✅ | Profiles stay until deleted | |
 | ✅ | Input checks | **Round 5:** the same rules run in the browser (instant message) and in the Lambdas: names/titles, lengths, end date ≥ start, deadline not in the past, people 1–50, amounts > 0 and ≤ ₹10 lakh, phone 7–15 digits (sent to Cognito as E.164), allowed upload types, 15 MB max |
 | ✅ | Unsafe image check | **Round 5:** Rekognition `DetectModerationLabels` checks every uploaded picture; explicit/violent/hate images are deleted and the user is told. If Rekognition is unavailable, the upload goes through |
@@ -126,7 +127,7 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 | ✅ | Each task shows asked, approved, spent and owed | **Round 3:** advance column removed from the UI |
 | 🟡 | "Who is holding advance cash" | Advances removed from the UI on request. The backend still accepts them, and older records are netted at settle time |
 | ✅ | Settle manually ("paid by UPI") with method + reference | |
-| ✅ | Reminders for unsettled amounts after the event | Sent on end event |
+| ✅ | Reminders for unsettled amounts after the event | Sent on end event, **and (round 9) again after 3, 7 and 14 days** while anything is still unsettled (wrap-up workflow loop). Also emailed |
 | ✅ | Full detail to poster/admins, totals to others | |
 | ✅ | Edits logged (audit trail) | |
 | ✅ | Duplicate receipt flag | S3 ETag match |
@@ -137,9 +138,9 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 
 | | Item | Notes |
 |---|---|---|
-| 🟡 | Help fill task details | Done through the parser above. Bedrock is used once verified |
-| ⬜ | Chatbot about what's happening in the event | `POST /ai/chat` exists (grounded in the board), **but there's no chat UI**, and it needs Bedrock |
-| ⬜ | Task summarisation into crisp points | `POST /ai/summarize` exists, **but there's no button in the UI**, and it needs Bedrock |
+| 🟡 | Help fill task details | Done through the parser above. Bedrock is used once verified (round 9: only in the project's Region; the us-east-1 retry was removed, since a project can't make cross-Region calls) |
+| ✅ | Chatbot about what's happening in the event | **Round 9:** *Ask Milkar* on the event board (sparkle button). Answers from the live board without Bedrock: what needs people, what's late, what's due in 24 h, what you're on/posted, what's waiting for review, latest announcements, event date/place. Questions in other languages are translated to match. Bedrock answers instead once it's unblocked |
+| ✅ | Task summarisation into crisp points | **Round 9:** *Summarise* under long task descriptions (over 140 characters), in the viewer's language. Works without Bedrock (splits sentences and long clauses); Bedrock writes them once unblocked |
 
 ## 10. Screens (spec "What the app looks like")
 
@@ -157,24 +158,26 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 | | Item | Notes |
 |---|---|---|
 | ✅ | Amplify Hosting | **Not connected to GitHub**: deployed by zip upload. Connecting the repo would give auto-deploys |
-| ✅ | Cognito, API Gateway (JWT authoriser) + Lambda, DynamoDB tables | Extra table: Expenses |
-| ✅ | Step Functions lifecycle + scheduler | |
-| ✅ | Step Functions event wrap-up | `milkar-event-wrapup` (round 8): ending an event lists the members, writes each thank-you note in a Map state (5 at a time, retried per member, one failure doesn't stop the rest), then sends money reminders. The events Lambda does the same work inline if the workflow can't start |
+| ✅ | Cognito, API Gateway (JWT authoriser) + Lambda, DynamoDB tables | Extra table: Expenses. `milkar-claims` is created but unused: a claim lives on the task item, so the lock is one conditional write |
+| ✅ | Step Functions lifecycle + scheduler | Rebuilt in round 9 (see Communication → Reminders) |
+| ✅ | Step Functions event wrap-up | `milkar-event-wrapup` (round 8): ending an event lists the members, writes each thank-you note in a Map state (5 at a time, retried per member, one failure doesn't stop the rest), then sends money reminders, repeated after 3, 7 and 14 days while money is unsettled (round 9; the workflow now runs up to 30 days). The events Lambda does the same work inline if the workflow can't start |
 | ✅ | Fast reads with background translation | Reads give translation a 2.5 s budget; strings still untranslated are passed to `milkar-translations` by an asynchronous Lambda invoke, which fills the DynamoDB cache. The response carries `X-Translations-Pending` and the app refetches a few seconds later. Lambdas run at 1 GB, which speeds up cold starts |
 | ✅ | DynamoDB indexes instead of scans | `userId-createdAt-index` (notifications) and `eventId-createdAt-index` (announcements) on `milkar-updates`. Both fall back to a full, paginated scan if the index is missing |
-| 🟡 | EventBridge Scheduler for timers | Check that per-task schedules are created, not just the state machine waits |
-| 🟡 | SNS / SES notifications | SES works, but the account is still in the **SES sandbox** (only verified recipients, 200/day), and mail is sent from a verified `@gmail.com` address with no DKIM for SES. Gmail-hosted inboxes often put that in Spam. To fix: verify a domain identity with DKIM, send from it, and request production access |
+| 🟡 | EventBridge Scheduler for timers | **Not used** (checked in round 9): Step Functions Wait states time every milestone, up to a year ahead, so no per-task schedules are needed. `@aws-sdk/client-scheduler` is still listed in the layer but unused |
+| 🟡 | SNS / SES notifications | The SNS topic and `sendSNS` exist but aren't used (kept for optional SMS). SES works, but the account is still in the **SES sandbox** (only verified recipients, 200/day), and mail is sent from a verified `@gmail.com` address with no DKIM for SES. Gmail-hosted inboxes often put that in Spam. To fix: verify a domain identity with DKIM, send from it, and request production access |
 | 🟡 | Transcribe / Translate / Polly | Polly works. The other two are blocked on the Free plan, and fallbacks are in place |
 | ✅ | S3 presigned uploads, Rekognition, lifecycle expiry | |
 | 🟡 | IaC with SAM | Built with **CDK** instead (one-command deploy, same intent) |
 | ✅ | CloudWatch | Lambda logs + Step Functions console |
+| ✅ | Tests | **Round 9:** `node --test backend/tests/*.test.js` simulates the task workflow loop and checks every milestone fires in order (also for far-off deadlines, re-dated and finished tasks). There are no frontend tests |
 
 ---
 
 ## Shortest path to "everything green"
 
+Everything left needs an AWS account change or a decision, not code:
+
 1. **Email delivery:** verify a domain in SES (DKIM + SPF), switch `sesFromEmail` to an address on it, and request production access.
-2. **Face-flag clear:** add an "OK to show" button for poster/admins that sets `photoFlagged=false`.
-3. **Delete event** button for the creator in event settings.
-4. **Summarise** button on long task descriptions, and an **Ask Milkar** chat sheet on the board. Both should work once Bedrock is unblocked; add a rule-based fallback for the chat (e.g. "what's late?", "what am I on?").
-5. Ask AWS to lift the SCP / finish verification. Translate, Transcribe, Textract and Bedrock then switch on automatically, because every path is already in the code.
+2. **Free-plan blocks:** ask AWS to lift the SCP / finish verification. Translate, Transcribe, Textract and Bedrock then switch on automatically, because every path is already in the code. Bedrock is called only in the project's Region, so Nova Lite must be enabled there.
+3. **Stretch items not started:** OTP / phone sign-in and SMS.
+4. **Hosting:** connect the GitHub repo to Amplify for automatic deploys, and add the demo video link to the README.
