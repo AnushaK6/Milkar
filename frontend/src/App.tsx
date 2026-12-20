@@ -7,6 +7,7 @@ import { LanguageProvider } from './contexts/LanguageContext';
 import { AutoTranslate } from './components/AutoTranslate';
 import { PersonSheetProvider } from './components/PersonSheet';
 import { EventGate } from './components/EventGate';
+import { LogoMark } from './components/Logo';
 import { AuthScreen } from './screens/AuthScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { EventScreen } from './screens/EventScreen';
@@ -17,6 +18,7 @@ import { UpdatesScreen } from './screens/UpdatesScreen';
 import { PeopleScreen } from './screens/PeopleScreen';
 import { MoneyScreen } from './screens/MoneyScreen';
 import { ProfileScreen } from './screens/ProfileScreen';
+import { InboxScreen } from './screens/InboxScreen';
 import { configureAmplify } from './config/amplify';
 
 configureAmplify();
@@ -47,7 +49,7 @@ function AppRoutes() {
 
   if (loading) return (
     <div className="flex items-center justify-center h-screen">
-      <div className="text-center"><div className="text-4xl mb-3 animate-bounce">🎉</div><p className="text-gray-400">Loading...</p></div>
+      <div className="text-center"><div className="mb-3 animate-pulse inline-block"><LogoMark size={56} /></div><p className="text-gray-400 text-sm">Loading…</p></div>
     </div>
   );
   if (!cognitoUser) {
@@ -65,6 +67,7 @@ function AppRoutes() {
       <Route path="/events/:eventId/money" element={<EventGate><MoneyScreen /></EventGate>} />
       <Route path="/tasks/:taskId" element={<TaskDetailScreen />} />
       <Route path="/profile" element={<ProfileScreen />} />
+      <Route path="/inbox" element={<InboxScreen />} />
       <Route path="*" element={<Navigate to="/" />} />
     </Routes>
   );

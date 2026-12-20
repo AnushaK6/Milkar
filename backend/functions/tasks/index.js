@@ -502,9 +502,8 @@ exports.handler = async (event) => {
       if (!newText) return err('text is required');
 
       const comments = (task.comments || []).map((c) => {
-        const mine = c.userId === userId;
-        const privileged = [ROLES.CREATOR, ROLES.ADMIN].includes(role);
-        if (c.commentId === commentId && (mine || privileged)) {
+        // Only the author rewrites their words; admins can delete, not edit
+        if (c.commentId === commentId && c.userId === userId) {
           return {
             ...c, text: newText, translations: {},
             editedAt: new Date().toISOString(),
@@ -515,8 +514,7 @@ exports.handler = async (event) => {
       });
       const target = (task.comments || []).find((c) => c.commentId === commentId);
       if (!target) return err('Comment not found', 404);
-      const allowed = target.userId === userId || [ROLES.CREATOR, ROLES.ADMIN].includes(role);
-      if (!allowed) return err('Forbidden', 403);
+      if (target.userId !== userId) return err('Only the author can edit a comment (admins can delete it)', 403);
 
       await db.update(process.env.TASKS_TABLE, { taskId },
         'SET comments = :c, updatedAt = :now',

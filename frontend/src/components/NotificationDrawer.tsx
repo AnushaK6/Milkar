@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { X, Bell, CheckCheck, UserPlus, UserMinus, Mail, ClipboardCheck, Wallet, PartyPopper, AlarmClock } from 'lucide-react';
+import { X, Bell, CheckCheck, Inbox } from 'lucide-react';
+import { iconFor, notifTarget } from '../lib/notifMeta';
 import { useNotifications } from '../lib/useNotifications';
 import type { Notification } from '../lib/types';
 import { formatDistanceToNow } from 'date-fns';
@@ -11,17 +12,6 @@ interface Props {
   onClose: () => void;
 }
 
-const iconFor = (type: string) => {
-  if (/INVITE/.test(type)) return Mail;
-  if (/JOIN|PROMOTED/.test(type)) return UserPlus;
-  if (/REMOVED|LEFT/.test(type)) return UserMinus;
-  if (/EXPENSE|SETTLE/.test(type)) return Wallet;
-  if (/ENDED/.test(type)) return PartyPopper;
-  if (/DEADLINE|REMINDER|LATE|OVERDUE/.test(type)) return AlarmClock;
-  if (/TASK|REVIEW|DONE|CLAIM/.test(type)) return ClipboardCheck;
-  return Bell;
-};
-
 /** The list itself: used in the slide-over drawer and beside announcements. */
 export function NotificationList({ eventId, onNavigate, compact = false, limit }: { eventId?: string; onNavigate?: () => void; compact?: boolean; limit?: number }) {
   const [showRead, setShowRead] = useState(true);
@@ -32,15 +22,7 @@ export function NotificationList({ eventId, onNavigate, compact = false, limit }
 
   const go = (n: Notification) => {
     if (!n.read) markRead.mutate(n.updateId);
-    const taskId = n.metadata?.taskId as string | undefined;
-    const ev = n.eventId || eventId;
-    const to =
-      n.type === 'EVENT_ENDED' && ev ? `/events/${ev}/summary`
-      : taskId ? `/tasks/${taskId}`
-      : /JOIN_REQUEST|MEMBER_LEFT|MEMBER_REMOVED|INVITE_ACCEPTED|INVITE_DECLINED/.test(n.type) && ev ? `/events/${ev}/people`
-      : /EXPENSE|SETTLE/.test(n.type) && ev ? `/events/${ev}/money`
-      : /EVENT_INVITE|JOIN_APPROVED|PROMOTED/.test(n.type) && ev ? `/events/${ev}`
-      : null;
+    const to = notifTarget(n, eventId);
     if (to) { onNavigate?.(); navigate(to); }
   };
 
@@ -97,7 +79,18 @@ export function NotificationDrawer({ eventId, onClose }: Props) {
         <div className="flex-1 overflow-y-auto px-4 py-3">
           <NotificationList eventId={eventId} onNavigate={onClose} />
         </div>
+        <InboxLink onClose={onClose} />
       </div>
     </div>
+  );
+}
+
+function InboxLink({ onClose }: { onClose: () => void }) {
+  const navigate = useNavigate();
+  return (
+    <button onClick={() => { onClose(); navigate('/inbox'); }}
+      className="m-3 mt-0 rounded-xl py-2.5 text-sm font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 flex items-center justify-center gap-2">
+      <Inbox size={15} /> All updates across my events
+    </button>
   );
 }

@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { formatDistanceToNow } from 'date-fns';
-import { ArrowLeft, Phone, Shield, ShieldOff, UserMinus, MoreVertical, UserCheck, Share2, UserPlus, X, LogOut, Mail, Undo2, Info } from 'lucide-react';
+import { ArrowLeft, Phone, Shield, ShieldOff, UserMinus, MoreVertical, UserCheck, Share2, UserPlus, X, LogOut, Mail, Undo2, Info, UserX } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import type { Member, Event } from '../lib/types';
@@ -27,7 +27,6 @@ export function PeopleScreen() {
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ kind: 'remove' | 'leave'; member: Member } | null>(null);
   const [showInvite, setShowInvite] = useState(false);
-  const [showFormer, setShowFormer] = useState(false);
 
   const { data: event } = useQuery({
     queryKey: ['event', eventId],
@@ -67,7 +66,9 @@ export function PeopleScreen() {
   const approved = members.filter((m) => m.status === 'approved').sort((a, b) => rank[a.role] - rank[b.role] || (a.name || '').localeCompare(b.name || ''));
   const pending = members.filter((m) => m.status === 'pending');
   const invited = members.filter((m) => m.status === 'invited');
-  const former = members.filter((m) => m.status === 'removed' || m.status === 'left');
+  const formerAll = members.filter((m) => m.status === 'removed' || m.status === 'left');
+  const former = formerAll.filter((m) => !m.accountDeleted);
+  const deletedAccounts = formerAll.filter((m) => m.accountDeleted);
 
   const canRemove = (m: Member) => isAdmin && m.userId !== me && m.role !== 'creator' && (m.role === 'member' || isCreator);
   const hasMenu = (m: Member) => m.userId !== me && isAdmin && (canRemove(m) || m.role === 'member' || (isCreator && m.role === 'admin'));
@@ -184,25 +185,43 @@ export function PeopleScreen() {
           </section>
         )}
 
-        {former.length > 0 && (
-          <section className="pt-2">
-            <button onClick={() => setShowFormer((v) => !v)} className="section-title px-1">
-              {showFormer ? '▾' : '▸'} No longer in the event ({former.length})
-            </button>
-            {showFormer && (
-              <div className="space-y-2 mt-2">
-                {former.map((m) => (
-                  <div key={m.userId} className="bg-white/60 rounded-xl p-3 flex items-center gap-3 opacity-80">
-                    <Avatar userId={m.userId} name={m.name} size={32} ring={false} />
-                    <div className="flex-1 min-w-0">
-                      <PersonName userId={m.userId} name={m.name} eventId={eventId} className="text-gray-700 text-sm" />
-                      <p className="text-xs text-gray-400">{m.status === 'left' ? 'Left' : 'Removed'} {ago(m.leftAt)} · their tasks and updates are kept</p>
+        {/* Not current: shown last, apart from the list above */}
+        {(former.length > 0 || deletedAccounts.length > 0) && (
+          <div className="pt-4 mt-2 border-t border-dashed border-gray-200 space-y-4">
+            {former.length > 0 && (
+              <section>
+                <p className="section-title mb-2 px-1">Past members ({former.length})</p>
+                <div className="space-y-2">
+                  {former.map((m) => (
+                    <div key={m.userId} className="bg-white/60 rounded-xl p-3 flex items-center gap-3">
+                      <span className="grayscale opacity-70"><Avatar userId={m.userId} name={m.name} size={32} ring={false} /></span>
+                      <div className="flex-1 min-w-0">
+                        <PersonName userId={m.userId} name={m.name} eventId={eventId} className="text-gray-600 text-sm" />
+                        <p className="text-xs text-gray-400">{m.status === 'left' ? 'Left' : 'Removed'} {ago(m.leftAt)} · their tasks and updates are kept</p>
+                      </div>
+                      <span className="text-[11px] px-2 py-0.5 rounded-full bg-gray-100 text-gray-500">{m.status === 'left' ? 'Left' : 'Removed'}</span>
                     </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              </section>
             )}
-          </section>
+            {deletedAccounts.length > 0 && (
+              <section>
+                <p className="section-title mb-2 px-1">Deleted accounts ({deletedAccounts.length})</p>
+                <div className="space-y-2">
+                  {deletedAccounts.map((m) => (
+                    <div key={m.userId} className="bg-white/40 rounded-xl p-3 flex items-center gap-3">
+                      <span className="w-8 h-8 rounded-full bg-gray-200 text-gray-400 flex items-center justify-center"><UserX size={15} /></span>
+                      <div className="flex-1 min-w-0">
+                        <p data-notranslate className="text-sm text-gray-500 truncate">{m.name || 'Former member'}</p>
+                        <p className="text-xs text-gray-400">Deleted their account{m.leftAt ? ` ${ago(m.leftAt)}` : ''} · past work is kept</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
         )}
       </div>
 

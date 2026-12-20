@@ -4,6 +4,7 @@ import { useMutation } from '@tanstack/react-query';
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import toast from 'react-hot-toast';
+import { LogoMark } from '../components/Logo';
 
 interface EventPreview { eventId: string; name: string; date: string; place: string; startDate?: string; endDate?: string; description?: string; status?: string; memberStatus?: string | null; role?: string | null; }
 
@@ -43,7 +44,7 @@ export function JoinScreen() {
   if (authLoading) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-indigo-50 to-purple-50 flex items-center justify-center">
-        <div className="text-center"><div className="text-4xl mb-3 animate-bounce">🎉</div><p className="text-gray-400">Loading…</p></div>
+        <div className="text-center"><div className="mb-3 animate-pulse inline-block"><LogoMark size={52} /></div><p className="text-gray-400">Loading…</p></div>
       </div>
     );
   }
@@ -68,7 +69,7 @@ export function JoinScreen() {
   if (!preview) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-indigo-50 to-purple-50 flex items-center justify-center">
-        <div className="text-center"><div className="text-4xl mb-3 animate-bounce">🎉</div><p className="text-gray-400">Looking up event…</p></div>
+        <div className="text-center"><div className="mb-3 animate-pulse inline-block"><LogoMark size={52} /></div><p className="text-gray-400">Looking up event…</p></div>
       </div>
     );
   }
@@ -77,7 +78,7 @@ export function JoinScreen() {
     <div className="min-h-screen bg-gradient-to-br from-indigo-50 to-purple-50 flex items-center justify-center p-4">
       <div className="bg-white rounded-2xl shadow-lg p-6 w-full max-w-sm space-y-5">
         <div className="text-center">
-          <div className="mx-auto w-16 h-16 rounded-2xl bg-gradient-to-br from-indigo-500 to-fuchsia-500 flex items-center justify-center text-3xl shadow-lg shadow-indigo-200 mb-3">🎪</div>
+          <div className="mx-auto w-16 h-16 mb-3 drop-shadow-lg"><LogoMark size={64} /></div>
           <p className="text-xs uppercase tracking-wider font-semibold text-indigo-500">You're invited to</p>
           <h1 className="text-xl font-bold text-gray-900 mt-1">{preview.name}</h1>
           <p className="text-sm text-gray-500 mt-1">

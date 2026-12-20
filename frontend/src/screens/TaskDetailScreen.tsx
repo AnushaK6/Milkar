@@ -3,13 +3,14 @@ import { VoiceTranscript } from '../components/VoiceTranscript';
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Phone, CheckCircle, XCircle, MessageCircle, DollarSign, ChevronDown, ChevronUp, Pencil, Users, Minus, Plus, Send, HandHelping } from 'lucide-react';
+import { ArrowLeft, CheckCircle, XCircle, MessageCircle, DollarSign, ChevronDown, ChevronUp, Pencil, Users, Minus, Plus, Send, HandHelping } from 'lucide-react';
 import { formatDistanceToNow, format } from 'date-fns';
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import type { Task, Member, Comment, Expense, Priority, ProofType, Event } from '../lib/types';
 import { PersonName, Avatar } from '../components/PersonSheet';
+import { ContactButtons } from '../components/ContactButtons';
 import { confetti } from '../lib/confetti';
 import { PriorityBadge } from '../components/PriorityBadge';
 import { StatusBadge } from '../components/StatusBadge';
@@ -241,10 +242,14 @@ export function TaskDetailScreen() {
           )}
         </div>
 
-        <p className="text-xs text-gray-500 px-1 -mt-1">
-          Posted by <PersonName userId={task.createdBy} name={task.createdBy === myId ? 'you' : memberMap[task.createdBy]?.name} eventId={task.eventId} className="text-gray-700" />
-          {task.createdAt && <> · {formatDistanceToNow(new Date(task.createdAt), { addSuffix: true })}</>}
-        </p>
+        <div className="flex items-center gap-2 px-1 -mt-1">
+          <p className="text-xs text-gray-500 flex-1">
+            Posted by <PersonName userId={task.createdBy} name={task.createdBy === myId ? 'you' : memberMap[task.createdBy]?.name} eventId={task.eventId} className="text-gray-700" />
+            {task.createdAt && <> · {formatDistanceToNow(new Date(task.createdAt), { addSuffix: true })}</>}
+          </p>
+          {/* Helpers can reach the poster */}
+          {task.createdBy !== myId && <ContactButtons phone={memberMap[task.createdBy]?.phone} name={memberMap[task.createdBy]?.name} />}
+        </div>
 
         {/* People */}
         {task.claimedBy && task.claimedBy.length > 0 && (
@@ -257,7 +262,8 @@ export function TaskDetailScreen() {
                     <Avatar userId={uid} name={m?.name} size={32} />
                     <PersonName userId={uid} name={m?.name || 'Member'} eventId={task.eventId} className="text-sm text-gray-700" />
                   </div>
-                  {m?.phone && <a href={`tel:${m.phone}`} className="p-1.5 bg-green-100 rounded-full"><Phone size={14} className="text-green-600" /></a>}
+                  {/* The poster (and organisers) can reach whoever took the task */}
+                  {uid !== myId && <ContactButtons phone={m?.phone} email={m?.email} name={m?.name} />}
                 </div>
               ); })}
             </div>

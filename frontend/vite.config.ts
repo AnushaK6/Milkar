@@ -10,16 +10,17 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       manifest: {
-        name: 'Milkar',
+        name: 'Milkar — plan it together',
         short_name: 'Milkar',
-        description: 'Volunteer event task manager',
-        theme_color: '#6366f1',
+        description: 'Share out the jobs for birthdays, weddings, parties and community drives',
+        theme_color: '#6d28d9',
         background_color: '#ffffff',
         display: 'standalone',
         orientation: 'portrait',
         icons: [
           { src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
           { src: '/icon-512.png', sizes: '512x512', type: 'image/png' },
+          { src: '/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
       },
     }),

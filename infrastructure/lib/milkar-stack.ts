@@ -76,19 +76,28 @@ export class MilkarStack extends cdk.Stack {
       cognitoDomain: { domainPrefix: 'milkar-auth' },
     });
 
-    // Google IdP — only created when credentials are supplied via CDK context:
-    // npx cdk deploy --context googleClientId=... --context googleClientSecret=...
+    // Google IdP. The client ID is not secret and lives in cdk.json context
+    // (googleClientId) so every deploy keeps Google sign-in. The client secret
+    // is read from Secrets Manager (secret "milkar/google-oauth", JSON field
+    // "clientSecret") through a CloudFormation dynamic reference, so it never
+    // appears in the template or in git. -c googleClientSecret=... still works.
     const googleClientId = this.node.tryGetContext('googleClientId') as string | undefined;
     const googleClientSecret = this.node.tryGetContext('googleClientSecret') as string | undefined;
-    if (googleClientId && googleClientSecret) {
+    const googleSecretName = (this.node.tryGetContext('googleSecretName') as string | undefined) || 'milkar/google-oauth';
+    if (googleClientId) {
       const googleProvider = new cognito.UserPoolIdentityProviderGoogle(this, 'GoogleProvider', {
         userPool,
         clientId: googleClientId,
-        clientSecret: googleClientSecret,
+        clientSecretValue: googleClientSecret
+          ? cdk.SecretValue.unsafePlainText(googleClientSecret)
+          : cdk.SecretValue.secretsManager(googleSecretName, { jsonField: 'clientSecret' }),
         scopes: ['email', 'profile', 'openid'],
         attributeMapping: {
           email: cognito.ProviderAttribute.GOOGLE_EMAIL,
           fullname: cognito.ProviderAttribute.GOOGLE_NAME,
+          // lets the sign-up trigger link to an existing account only when
+          // Google has verified the address
+          custom: { email_verified: cognito.ProviderAttribute.other('email_verified') },
         },
       });
       userPoolClient.node.addDependency(googleProvider);
@@ -259,7 +268,9 @@ export class MilkarStack extends cdk.Stack {
       resources: ['*'],
     }));
     lambdaRole.addToPolicy(new iam.PolicyStatement({
-      actions: ['cognito-idp:AdminGetUser', 'cognito-idp:AdminUpdateUserAttributes', 'cognito-idp:AdminDeleteUser'],
+      actions: ['cognito-idp:AdminGetUser', 'cognito-idp:AdminUpdateUserAttributes', 'cognito-idp:AdminDeleteUser',
+        // pre-sign-up trigger: link a Google sign-in to an existing account with the same email
+        'cognito-idp:ListUsers', 'cognito-idp:AdminLinkProviderForUser'],
       // Use '*' to avoid a circular dependency: UserPool → AuthFn trigger → LambdaRole → UserPool ARN → UserPool
       resources: ['*'],
     }));
@@ -496,6 +507,7 @@ export class MilkarStack extends cdk.Stack {
     // the CDK L2 addTrigger circular dependency
     const cfnUserPool = userPool.node.defaultChild as cognito.CfnUserPool;
     cfnUserPool.lambdaConfig = {
+      preSignUp: authFn.functionArn,
       postConfirmation: authFn.functionArn,
     };
 

@@ -13,9 +13,11 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 | | Item | Notes |
 |---|---|---|
 | ✅ | Email + password sign-up/login (Cognito) | `AuthScreen`, Amplify Auth |
-| 🟡 | Google sign-in | Button is hidden until `VITE_GOOGLE_SIGNIN=true`, because **no Google IdP is set up on the user pool**. To finish: create a Google OAuth client, then deploy with `-c googleClientId=… -c googleClientSecret=…` |
+| 🟡 | Google sign-in | Wired end to end (round 6): Google IdP from `googleClientId` in `cdk.json` + secret `milkar/google-oauth` in Secrets Manager; pre-sign-up trigger links a Google login to an existing account with the same verified email; profile auto-created. **Waiting on the client ID/secret** |
+| ✅ | Account-wide updates | `/inbox`: every notification across events, grouped by event, with a "Needs you" filter; Home shows the top items |
 | ✅ | Profile: name, phone, preferred language | `ProfileScreen`, `PUT /profile` |
-| ✅ | Phone visible to admins + people on the same task | `GET /events/{id}/members` shows the phone if it's you, you're an admin, visibility = all, or you share a task (unless visibility = none) |
+| ✅ | Phone visible to admins + people on the same task | Round 6: task posters and helpers get Call / WhatsApp / Email buttons for each other on the task screen. Visibility choices: people I work with (default), everyone in my events, organisers only. |
+| ✅ | Phone visible to admins + people on the same task (detail) | `GET /events/{id}/members` shows the phone if it's you, you're an admin, visibility = all, or you share a task (unless visibility = none) |
 | ✅ | Sign-up says who can see the phone | Visibility picker on sign-up and profile |
 | ✅ | Invite while creating an event | Step 2 of Create event is the full invite panel: email invites, WhatsApp, share sheet, link and code |
 | ✅ | Email invites need consent | **Round 5:** people who already have an account get an *invite* (in-app + email), shown under "Invitations" on Home; they join only if they accept. Press Enter to send; Undo withdraws it. The "no Milkar account" prompt only appears for addresses with no account |

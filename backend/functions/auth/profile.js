@@ -14,8 +14,19 @@ exports.handler = async (event) => {
   // GET /profile
   if (method === 'GET' && path === '/profile') {
     const user = await db.get(process.env.USERS_TABLE, { userId });
-    if (!user.Item) return err('User not found', 404);
-    return ok(user.Item);
+    if (user.Item) return ok(user.Item);
+    // No profile yet (e.g. first Google sign-in where no sign-up trigger ran):
+    // create it from the verified token claims.
+    const claims = event.requestContext?.authorizer?.jwt?.claims || {};
+    if (!claims.email) return err('User not found', 404);
+    const fresh = {
+      userId, email: String(claims.email).toLowerCase(),
+      name: cleanText(claims.name || String(claims.email).split('@')[0], 60),
+      phone: null, preferredLanguage: 'en', phoneVisibility: 'admins',
+      createdAt: new Date().toISOString(),
+    };
+    await db.put(process.env.USERS_TABLE, fresh);
+    return ok(fresh);
   }
 
   // PUT /profile
@@ -58,11 +69,41 @@ exports.handler = async (event) => {
     const user = await db.get(process.env.USERS_TABLE, { userId });
     if (!user.Item) return err('User not found', 404);
 
+    // An active event can't lose its creator — end it first
+    const mine = await db.query({
+      TableName: process.env.MEMBERS_TABLE, IndexName: 'userId-index',
+      KeyConditionExpression: 'userId = :u', ExpressionAttributeValues: { ':u': userId },
+    }).catch(() => ({ Items: [] }));
+    for (const m of mine.Items || []) {
+      if (m.role !== 'creator' || m.status !== 'approved') continue;
+      const ev = (await db.get(process.env.EVENTS_TABLE, { eventId: m.eventId })).Item;
+      if (ev && ev.status !== 'ended') return err(`You created "${ev.name}", which is still running. End it before deleting your account.`, 409);
+    }
+
     // Delete from Cognito
     await cognito.send(new AdminDeleteUserCommand({
       UserPoolId: process.env.USER_POOL_ID,
-      Username: user.Item.email,
+      // Google sign-ups have a username like "google_123…", not their email
+      Username: event.requestContext?.authorizer?.jwt?.claims?.['cognito:username'] || user.Item.email,
     }));
+
+    // Keep their place in event history: memberships become 'left' with the
+    // name kept on the row, so past tasks and comments still say who did them.
+    const memberships = await db.query({
+      TableName: process.env.MEMBERS_TABLE, IndexName: 'userId-index',
+      KeyConditionExpression: 'userId = :u', ExpressionAttributeValues: { ':u': userId },
+    }).catch(() => ({ Items: [] }));
+    const now = new Date().toISOString();
+    for (const m of memberships.Items || []) {
+      if (m.status === 'pending' || m.status === 'invited') {
+        await db.delete(process.env.MEMBERS_TABLE, { eventId: m.eventId, userId });
+        continue;
+      }
+      await db.update(process.env.MEMBERS_TABLE, { eventId: m.eventId, userId },
+        'SET #status = :s, accountDeleted = :t, formerName = :n, leftAt = if_not_exists(leftAt, :now) REMOVE email',
+        { ':s': m.status === 'removed' ? 'removed' : 'left', ':t': true, ':n': user.Item.name || 'Former member', ':now': now },
+        { '#status': 'status' });
+    }
 
     // Delete from DynamoDB
     await db.delete(process.env.USERS_TABLE, { userId });
@@ -97,6 +138,9 @@ exports.handler = async (event) => {
           { ':s': JSON.parse(JSON.stringify(personal)) }, {}).catch(() => {});
       }
     }
+    // The thank-you note is written when the event ends — while it's still
+    // running, show progress numbers only.
+    if (ev.status !== 'ended') personal = { ...personal, thankYouNote: null, thankYouNoteOriginal: undefined };
 
     const isAdmin = ['creator', 'admin'].includes(member.Item.role);
     const money = buildMoneyStats(expenses, usersById);

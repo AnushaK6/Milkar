@@ -4,8 +4,8 @@ import toast from 'react-hot-toast';
 import { confetti } from '../lib/confetti';
 import { useNavigate } from 'react-router-dom';
 import { Plus, Calendar, MapPin, LogOut, Ticket, ChevronRight, Sparkles, Mail, Check, X, Bell } from 'lucide-react';
-import { NotificationDrawer } from '../components/NotificationDrawer';
 import { useNotifications } from '../lib/useNotifications';
+import { ACTION_TYPES, notifTarget } from '../lib/notifMeta';
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import type { Event } from '../lib/types';
@@ -13,6 +13,7 @@ import { CreateEventModal } from '../components/CreateEventModal';
 import { JoinEventModal } from '../components/JoinEventModal';
 import { LanguageMenu } from '../components/LanguageMenu';
 import { Avatar } from '../components/PersonSheet';
+import { Logo } from '../components/Logo';
 import { themeOf, themeStyle } from '../lib/themes';
 
 const greeting = () => {
@@ -25,8 +26,8 @@ export function HomeScreen() {
   const navigate = useNavigate();
   const [showCreate, setShowCreate] = useState(false);
   const [showJoin, setShowJoin] = useState(false);
-  const [showNotifs, setShowNotifs] = useState(false);
-  const { unread } = useNotifications();
+  const { unread, relevant } = useNotifications();
+  const needsYou = relevant.filter((n) => !n.read && ACTION_TYPES.has(n.type));
 
   const { data: events = [], isLoading, refetch } = useQuery({
     queryKey: ['events'],
@@ -44,11 +45,9 @@ export function HomeScreen() {
       <div className="festive-header px-4 pt-10 pb-14">
         <div className="max-w-4xl mx-auto">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 font-extrabold text-lg tracking-tight">
-              <span className="w-8 h-8 rounded-xl bg-white/20 ring-1 ring-white/30 flex items-center justify-center">🤝</span> Milkar
-            </div>
+            <Logo size={34} />
             <div className="flex items-center gap-2">
-              <button onClick={() => setShowNotifs(true)} className="relative p-2 glass-chip" title="Notifications" aria-label="Notifications">
+              <button onClick={() => navigate('/inbox')} className="relative p-2 glass-chip" title="All updates" aria-label="All updates">
                 <Bell size={16} />
                 {unread.length > 0 && <span className="absolute -top-1 -right-1 bg-amber-400 text-amber-950 font-bold text-[10px] rounded-full px-1.5 min-w-[18px]">{unread.length > 9 ? '9+' : unread.length}</span>}
               </button>
@@ -89,6 +88,32 @@ export function HomeScreen() {
           </div>
         ) : (
           <>
+            {/* Across all events: what's waiting on me */}
+            {(needsYou.length > 0 || unread.length > 0) && (
+              <section className="mb-8">
+                <div className="flex items-center justify-between mb-3">
+                  <h2 className="section-title flex items-center gap-1.5"><Bell size={13} /> {needsYou.length ? `Needs you (${needsYou.length})` : `New updates (${unread.length})`}</h2>
+                  <button onClick={() => navigate('/inbox')} className="text-xs font-semibold text-indigo-600">See all →</button>
+                </div>
+                <div className="card divide-y divide-gray-50 overflow-hidden">
+                  {(needsYou.length ? needsYou : unread).slice(0, 3).map((n) => {
+                    const ev = events.find((e) => e.eventId === n.eventId);
+                    return (
+                      <button key={n.updateId} onClick={() => { const to = notifTarget(n); if (to) navigate(to); }}
+                        className="w-full text-left px-4 py-3 flex items-start gap-3 hover:bg-gray-50">
+                        <span className="text-lg leading-none mt-0.5">{themeOf(ev?.theme).emoji}</span>
+                        <span className="flex-1 min-w-0">
+                          <span className="block text-sm font-medium text-gray-900 line-clamp-2">{n.message || n.text}</span>
+                          {ev && <span className="block text-xs text-gray-400 mt-0.5 truncate">{ev.name}</span>}
+                        </span>
+                        <ChevronRight size={16} className="text-gray-300 mt-1" />
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
             {invites.length > 0 && (
               <section className="mb-8">
                 <h2 className="section-title mb-3 flex items-center gap-1.5"><Mail size={13} /> Invitations ({invites.length})</h2>
@@ -139,7 +164,6 @@ export function HomeScreen() {
         <CreateEventModal onClose={() => setShowCreate(false)}
           onCreated={(ev) => { refetch(); setShowCreate(false); if (ev) navigate(`/events/${ev.eventId}`); }} />
       )}
-      {showNotifs && <NotificationDrawer onClose={() => setShowNotifs(false)} />}
       {showJoin && <JoinEventModal onClose={() => setShowJoin(false)} onJoined={() => { refetch(); setShowJoin(false); }} />}
     </div>
   );

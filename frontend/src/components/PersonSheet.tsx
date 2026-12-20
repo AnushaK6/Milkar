@@ -108,6 +108,8 @@ function PersonSheet({ target, onClose }: { target: Target; onClose: () => void 
               <div className="flex items-center gap-2 flex-wrap text-xs mt-1">
                 {m?.role && <span className="bg-white/25 px-2 py-0.5 rounded-full capitalize">{m.role}</span>}
                 {m?.status === 'pending' && <span className="bg-amber-300 text-amber-900 px-2 py-0.5 rounded-full">Pending approval</span>}
+                {m?.accountDeleted ? <span className="bg-black/25 px-2 py-0.5 rounded-full">Deleted account</span>
+                  : (m?.status === 'left' || m?.status === 'removed') && <span className="bg-black/25 px-2 py-0.5 rounded-full">{m.status === 'left' ? 'Left the event' : 'No longer in the event'}</span>}
                 {langName && <span className="bg-white/25 px-2 py-0.5 rounded-full flex items-center gap-1"><Globe size={11} /> {langName}</span>}
               </div>
             </div>
@@ -147,7 +149,7 @@ function PersonSheet({ target, onClose }: { target: Target; onClose: () => void 
             )}
           </div>
           {!phone && !isMe && eventId && (
-            <p className="text-xs text-gray-400 -mt-2">Phone is shared once you work on a task together (or if they made it visible to everyone).</p>
+            <p className="text-xs text-gray-400 -mt-2">Their phone shows up once you're on a task together (you posted it or they did), or if they share it with everyone.</p>
           )}
 
           {onIt.length > 0 && (

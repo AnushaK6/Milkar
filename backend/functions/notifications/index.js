@@ -187,7 +187,9 @@ exports.handler = async (event) => {
     if (member.Item?.status !== 'approved') return err('Forbidden', 403);
     const ann = await db.get(process.env.UPDATES_TABLE, { updateId });
     if (!ann.Item) return err('Announcement not found', 404);
-    if (ann.Item.userId !== userId && !isAdminRole) return err('Forbidden', 403);
+    // Authors edit their own announcement; admins can pin or delete any
+    if (ann.Item.userId !== userId) return err('Only the author can edit an announcement (admins can delete it)', 403);
+    void isAdminRole;
 
     const body = JSON.parse(event.body || '{}');
     const newText = String(body.text || '').trim().slice(0, 2000);

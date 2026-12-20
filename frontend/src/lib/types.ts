@@ -51,6 +51,8 @@ export interface Member {
   invitedAt?: string;
   invitedByName?: string;
   leftAt?: string;
+  /** they deleted their Milkar account; kept so their past work has a name */
+  accountDeleted?: boolean;
 }
 
 export interface Task {

@@ -689,12 +689,18 @@ exports.handler = async (event) => {
           const u = await db.get(process.env.USERS_TABLE, { userId: m.userId });
           const user = u.Item || {};
           const gone = INACTIVE.has(m.status);
+          // Phone visibility ('admins' is the stored name of the default):
+          //  default → organisers + anyone on a task with them (so a poster
+          //            can reach whoever took their task, and vice versa)
+          //  all     → everyone in the event · none → organisers only
           const showPhone = !gone && (m.userId === userId ||
             [ROLES.CREATOR, ROLES.ADMIN].includes(myRole) ||
             user.phoneVisibility === 'all' ||
             (user.phoneVisibility !== 'none' && teammates.has(m.userId)));
+          const deleted = !!m.accountDeleted || (!u.Item && gone);
           return {
-            userId: m.userId, name: user.name || (m.status === 'invited' ? m.email : undefined),
+            userId: m.userId, name: user.name || m.formerName || (m.status === 'invited' ? m.email : undefined),
+            accountDeleted: deleted || undefined,
             email: gone ? undefined : (user.email || m.email),
             phone: showPhone ? user.phone : undefined,
             preferredLanguage: user.preferredLanguage,

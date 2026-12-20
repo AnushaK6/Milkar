@@ -60,6 +60,15 @@
     @apply w-full border border-gray-200 rounded-xl px-4 py-3 text-sm bg-white transition
       focus:outline-none focus:ring-4 focus:ring-indigo-100 focus:border-indigo-400 placeholder:text-gray-400;
   }
+  .field-has-icon .input { padding-left: 2.6rem; }
+  select.input {
+    appearance: none;
+    padding-right: 2.5rem;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%239ca3af' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' viewBox='0 0 24 24'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right .9rem center;
+  }
+  .input:hover:not(:focus) { border-color: var(--color-gray-300); }
   .btn-primary {
     @apply inline-flex items-center justify-center gap-2 text-white rounded-xl py-3 px-6 font-semibold
       bg-gradient-to-r from-indigo-600 to-pink-500 shadow-lg shadow-indigo-200/70
