@@ -45,8 +45,15 @@ export class MilkarStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.RETAIN,
     });
 
+    // Read before the client so it can list Google as a sign-in option
+    const googleClientId = this.node.tryGetContext('googleClientId') as string | undefined;
+
     const userPoolClient = new cognito.UserPoolClient(this, 'UserPoolClient', {
       userPool,
+      supportedIdentityProviders: [
+        cognito.UserPoolClientIdentityProvider.COGNITO,
+        ...(googleClientId ? [cognito.UserPoolClientIdentityProvider.GOOGLE] : []),
+      ],
       userPoolClientName: 'milkar-web',
       generateSecret: false,
       authFlows: {
@@ -81,7 +88,6 @@ export class MilkarStack extends cdk.Stack {
     // is read from Secrets Manager (secret "milkar/google-oauth", JSON field
     // "clientSecret") through a CloudFormation dynamic reference, so it never
     // appears in the template or in git. -c googleClientSecret=... still works.
-    const googleClientId = this.node.tryGetContext('googleClientId') as string | undefined;
     const googleClientSecret = this.node.tryGetContext('googleClientSecret') as string | undefined;
     const googleSecretName = (this.node.tryGetContext('googleSecretName') as string | undefined) || 'milkar/google-oauth';
     if (googleClientId) {

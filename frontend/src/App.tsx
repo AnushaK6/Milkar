@@ -20,8 +20,24 @@ import { MoneyScreen } from './screens/MoneyScreen';
 import { ProfileScreen } from './screens/ProfileScreen';
 import { InboxScreen } from './screens/InboxScreen';
 import { configureAmplify } from './config/amplify';
+import { Hub } from 'aws-amplify/utils';
+import { signInWithRedirect } from 'aws-amplify/auth';
 
 configureAmplify();
+
+// First Google sign-in for someone who already has an email/password account:
+// Cognito links the two, then rejects that one attempt with "Already found an
+// entry for username". Retrying once signs them straight into their account.
+Hub.listen('auth', ({ payload }) => {
+  if (payload.event !== 'signInWithRedirect_failure') return;
+  const msg = String((payload as { data?: { error?: { message?: string } } }).data?.error?.message || '');
+  const key = 'milkar.googleRetry';
+  const last = Number(sessionStorage.getItem(key) || 0);
+  if (/already found an entry/i.test(msg) && Date.now() - last > 120000) {
+    sessionStorage.setItem(key, String(Date.now()));
+    signInWithRedirect({ provider: 'Google' }).catch(() => {});
+  }
+});
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 30000 } } });
 

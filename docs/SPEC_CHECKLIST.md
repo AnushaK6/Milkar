@@ -13,7 +13,7 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 | | Item | Notes |
 |---|---|---|
 | ✅ | Email + password sign-up/login (Cognito) | `AuthScreen`, Amplify Auth |
-| 🟡 | Google sign-in | Wired end to end (round 6): Google IdP from `googleClientId` in `cdk.json` + secret `milkar/google-oauth` in Secrets Manager; pre-sign-up trigger links a Google login to an existing account with the same verified email; profile auto-created. **Waiting on the client ID/secret** |
+| ✅ | Google sign-in | Live (round 7). Wired end to end: Google IdP from `googleClientId` in `cdk.json` + secret `milkar/google-oauth` in Secrets Manager; pre-sign-up trigger links a Google login to an existing account with the same verified email; profile auto-created; the frontend retries once after the first account-linking sign-in. |
 | ✅ | Account-wide updates | `/inbox`: every notification across events, grouped by event, with a "Needs you" filter; Home shows the top items |
 | ✅ | Profile: name, phone, preferred language | `ProfileScreen`, `PUT /profile` |
 | ✅ | Phone visible to admins + people on the same task | `GET /events/{id}/members` shares it with organisers always; with people on a task together (poster ↔ helpers) unless set to organisers only; with everyone if chosen. Round 6: Call / WhatsApp / Email buttons for poster and helpers on the task screen |

@@ -4,6 +4,7 @@
     "@aws-cdk/aws-lambda:recognizeLayerVersion": true,
     "@aws-cdk/core:checkSecretUsage": true,
     "@aws-cdk/aws-apigateway:disableCloudWatchRole": false,
-    "@aws-cdk/aws-iam:minimizePolicies": true
+    "@aws-cdk/aws-iam:minimizePolicies": true,
+    "googleClientId": "438162465371-p31dc44mn2vnfb24h4f8rd4k9ck681ch.apps.googleusercontent.com"
   }
 }
