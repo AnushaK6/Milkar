@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { CheckCircle, XCircle, AlertTriangle, Receipt, Wallet, HandCoins, ChevronDown, ChevronUp, Pencil, IndianRupee } from 'lucide-react';
+import { CheckCircle, XCircle, AlertTriangle, Receipt, HandCoins, ChevronDown, ChevronUp, Pencil, IndianRupee } from 'lucide-react';
 import { format } from 'date-fns';
 import toast from 'react-hot-toast';
 import { api } from '../lib/api';
@@ -8,6 +8,7 @@ import type { Expense } from '../lib/types';
 import { AttachmentPicker, type Attachment } from './AttachmentPicker';
 import { MediaPreview } from './MediaPreview';
 import { expenseFlagged } from '../lib/expenses';
+import { PersonName } from './PersonSheet';
 
 const rupees = (n?: number | null) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
 const METHODS = ['UPI', 'Cash', 'Bank transfer'];
@@ -35,7 +36,7 @@ interface Props {
   onOpenTask?: () => void;
 }
 
-type Panel = null | 'different' | 'decline' | 'advance' | 'log' | 'settle';
+type Panel = null | 'different' | 'decline' | 'log' | 'settle';
 
 export function ExpenseCard({ expense: e, myUserId, canApprove, nameOf, onChanged, showTask, onOpenTask }: Props) {
   const [panel, setPanel] = useState<Panel>(null);
@@ -48,6 +49,8 @@ export function ExpenseCard({ expense: e, myUserId, canApprove, nameOf, onChange
   const mine = e.requestedBy === myUserId;
   const approved = e.status === 'approved' || e.status === 'approved_different';
   const cap = e.approvedAmount ?? e.amount;
+  // Advances are no longer offered in the UI; older records that have one are
+  // still netted off so settle amounts stay correct.
   const advance = e.advanceGiven || 0;
   const spent = e.amountSpent;
   const spentNum = panel === 'settle' && spent == null ? Number(amount) || 0 : spent ?? 0;
@@ -65,23 +68,22 @@ export function ExpenseCard({ expense: e, myUserId, canApprove, nameOf, onChange
   const run = (path: string, body: unknown, msg: string) => act.mutate({ path, body }, { onSuccess: () => done(msg) });
 
   return (
-    <div className={`bg-white rounded-2xl p-4 shadow-sm ring-1 ${expenseFlagged(e) ? 'ring-orange-200' : 'ring-gray-100'}`}>
+    <div className={`card p-4 ring-1 ${expenseFlagged(e) ? 'ring-orange-200' : 'ring-gray-100'}`}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="font-medium text-gray-900">{e.reason}</p>
           <p className="text-xs text-gray-500 mt-0.5">
-            {who}{showTask && e.taskTitle ? <> · <button onClick={onOpenTask} className="text-indigo-600 hover:underline">{e.taskTitle}</button></> : null} · {format(new Date(e.createdAt), 'dd MMM')}
+            <PersonName userId={e.requestedBy} name={who} eventId={e.eventId} className="text-gray-700" />{showTask && e.taskTitle ? <> · <button onClick={onOpenTask} className="text-indigo-600 hover:underline">{e.taskTitle}</button></> : null} · {format(new Date(e.createdAt), 'dd MMM')}
           </p>
         </div>
         <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full whitespace-nowrap ${st.cls}`}>{st.label}</span>
       </div>
 
-      {/* Amount ladder: requested → approved → advance → spent → balance */}
-      <div className="grid grid-cols-4 gap-1.5 mt-3 text-center">
+      {/* Amount ladder: requested → approved → spent */}
+      <div className="grid grid-cols-3 gap-1.5 mt-3 text-center">
         {[
           { l: 'Asked', v: rupees(e.amount) },
           { l: 'Approved', v: e.status === 'pending' ? '—' : e.status === 'declined' ? '✕' : rupees(cap), hl: e.status === 'approved_different' },
-          { l: 'Advance', v: advance ? rupees(advance) : '—' },
           { l: 'Spent', v: spent != null ? rupees(spent) : '—', warn: e.overspent },
         ].map((x) => (
           <div key={x.l} className={`rounded-lg py-1.5 ${x.warn ? 'bg-orange-50 text-orange-700' : x.hl ? 'bg-sky-50 text-sky-700' : 'bg-gray-50 text-gray-800'}`}>
@@ -124,9 +126,6 @@ export function ExpenseCard({ expense: e, myUserId, canApprove, nameOf, onChange
           <button onClick={() => open('decline')}
             className="flex-1 min-w-[6rem] border border-rose-200 text-rose-600 text-sm py-2 rounded-xl flex items-center justify-center gap-1"><XCircle size={14} /> Decline</button>
         </>)}
-        {canApprove && approved && !advance && spent == null && (
-          <button onClick={() => open('advance', String(cap))} className="flex-1 border border-gray-200 text-gray-700 text-sm py-2 rounded-xl flex items-center justify-center gap-1.5"><Wallet size={14} /> Give advance</button>
-        )}
         {mine && (approved || e.status === 'pending') && (
           <button onClick={() => open('log', spent != null ? String(spent) : '')} className="flex-1 border border-indigo-200 text-indigo-700 text-sm py-2 rounded-xl flex items-center justify-center gap-1.5">
             {spent != null ? <><Pencil size={13} /> Edit spend</> : <><Receipt size={14} /> Log spend</>}
@@ -150,14 +149,6 @@ export function ExpenseCard({ expense: e, myUserId, canApprove, nameOf, onChange
           <button disabled={act.isPending || !text.trim()} onClick={() => run('approve', { verdict: 'declined', reason: text }, 'Declined')} className="w-full bg-rose-600 text-white rounded-xl py-2.5 text-sm font-medium disabled:opacity-50">Decline request</button>
         </div>
       )}
-      {panel === 'advance' && (
-        <div className="mt-3 space-y-2 bg-gray-50 rounded-xl p-3">
-          <p className="text-xs text-gray-500">Record cash or UPI you're handing over now. The helper returns anything unused when settling.</p>
-          <AmountInput value={amount} onChange={setAmount} placeholder="Advance amount" />
-          <MethodPicker value={method} onChange={setMethod} />
-          <button disabled={act.isPending || !(Number(amount) > 0)} onClick={() => run('advance', { amount: Number(amount), method }, 'Advance recorded')} className="btn-primary w-full !py-2.5">Record advance</button>
-        </div>
-      )}
       {panel === 'log' && (
         <div className="mt-3 space-y-2 bg-indigo-50/60 rounded-xl p-3">
           <AmountInput value={amount} onChange={setAmount} placeholder="Amount actually spent" />
@@ -177,7 +168,7 @@ export function ExpenseCard({ expense: e, myUserId, canApprove, nameOf, onChange
           </>)}
           <div className="rounded-lg bg-white ring-1 ring-gray-100 p-3 text-sm">
             <div className="flex justify-between text-gray-500"><span>Spent</span><span>{rupees(spentNum)}</span></div>
-            <div className="flex justify-between text-gray-500"><span>− Advance given</span><span>{rupees(advance)}</span></div>
+            {advance > 0 && <div className="flex justify-between text-gray-500"><span>− Advance given earlier</span><span>{rupees(advance)}</span></div>}
             <div className="flex justify-between font-semibold mt-1 pt-1 border-t border-gray-100">
               <span>{net > 0 ? `Pay ${who}` : net < 0 ? `${who} returns` : 'Nothing to transfer'}</span>
               <span className={net > 0 ? 'text-rose-600' : net < 0 ? 'text-amber-700' : 'text-emerald-600'}>{rupees(Math.abs(net))}</span>

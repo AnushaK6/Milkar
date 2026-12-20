@@ -73,6 +73,12 @@ exports.handler = async (event) => {
   // Announcements
   const eventId = params.eventId;
 
+  // Ended events are read-only: no new/edited/pinned/deleted announcements
+  if (eventId && method !== 'GET' && /\/announcements/.test(path)) {
+    const evStatus = await db.get(process.env.EVENTS_TABLE, { eventId });
+    if (evStatus.Item?.status === 'ended') return err("This event has ended — it's read-only now", 403);
+  }
+
   // POST /events/:eventId/announcements
   const announcePath = path.match(/^\/events\/([^/]+)\/announcements$/);
   if (method === 'POST' && announcePath) {

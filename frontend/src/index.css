@@ -1,5 +1,24 @@
 @import "tailwindcss";
 
+/* Festive "mela" palette: the app was built on indigo, so we re-point the
+   indigo scale at a rani-pink/magenta and warm the neutrals. */
+@theme {
+  --font-sans: "Baloo 2", ui-sans-serif, system-ui, "Noto Sans Devanagari", sans-serif;
+  --color-indigo-50: #fff1f6;
+  --color-indigo-100: #ffe1ec;
+  --color-indigo-200: #ffc2d9;
+  --color-indigo-300: #ff93bb;
+  --color-indigo-400: #f75e98;
+  --color-indigo-500: #e8357c;
+  --color-indigo-600: #c9266f;
+  --color-indigo-700: #a51c5b;
+  --color-indigo-800: #821849;
+  --color-indigo-900: #5c1035;
+  --color-gray-50: #fdf8f3;
+  --color-marigold-400: #fbbf24;
+  --color-marigold-500: #f59e0b;
+}
+
 @layer base {
   html {
     @apply h-full;
@@ -26,11 +45,51 @@
     @apply w-full border border-gray-200 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent bg-white;
   }
   .btn-primary {
-    @apply bg-indigo-600 text-white rounded-xl py-3 px-6 font-medium hover:bg-indigo-700 active:bg-indigo-800 transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply bg-gradient-to-r from-orange-500 via-pink-600 to-fuchsia-700 text-white rounded-xl py-3 px-6 font-semibold shadow-md shadow-pink-200/70 hover:brightness-110 active:brightness-95 transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
   }
 }
 
 @layer utilities {
   .no-scrollbar { scrollbar-width: none; }
   .no-scrollbar::-webkit-scrollbar { display: none; }
+}
+
+@layer components {
+  /* Marigold → rani pink → plum header with a faint rangoli dot pattern */
+  .festive-header {
+    color: white;
+    background-color: #c9266f;
+    background-image:
+      radial-gradient(circle at 12px 12px, rgba(255,255,255,.14) 2px, transparent 2.5px),
+      radial-gradient(circle at 100% 0%, rgba(251,191,36,.55), transparent 45%),
+      linear-gradient(120deg, #f97316 0%, #e11d74 50%, #7c2d92 100%);
+    background-size: 24px 24px, 100% 100%, 100% 100%;
+    position: relative;
+  }
+  /* Bunting: a row of little triangles hanging under festive headers */
+  .festive-header::after {
+    content: "";
+    position: absolute; left: 0; right: 0; bottom: -8px; height: 8px;
+    background-image:
+      linear-gradient(135deg, #fbbf24 25%, transparent 25%),
+      linear-gradient(225deg, #fbbf24 25%, transparent 25%);
+    background-size: 16px 16px;
+    background-position: 0 -8px;
+    opacity: .9;
+    pointer-events: none;
+  }
+  .glass-chip {
+    @apply bg-white/20 hover:bg-white/30 backdrop-blur-sm rounded-full transition-colors;
+  }
+  .card {
+    @apply bg-white rounded-2xl border border-orange-100/70 shadow-[0_1px_0_rgba(201,38,111,.04),0_4px_16px_-8px_rgba(124,45,146,.18)];
+  }
+  .btn-festive {
+    @apply text-white font-semibold rounded-xl bg-gradient-to-r from-orange-500 via-pink-600 to-fuchsia-700 shadow-md shadow-pink-200 hover:brightness-110 active:brightness-95 transition disabled:opacity-50;
+  }
+}
+
+@keyframes milkar-pop { 0% { transform: scale(.9); opacity: 0 } 100% { transform: scale(1); opacity: 1 } }
+@layer utilities {
+  .animate-pop { animation: milkar-pop .18s ease-out; }
 }

@@ -27,6 +27,8 @@ exports.handler = async (event) => {
   try {
     // POST /tasks/:taskId/review — approve or needs_fixing with editable follow-up details
     if (method === 'POST') {
+      const evStatus = await db.get(process.env.EVENTS_TABLE, { eventId });
+      if (evStatus.Item?.status === 'ended') return err("This event has ended — it's read-only now", 403);
       if (task.status !== 'done') return err('Task is not marked done yet');
       await checkReviewer();
 

@@ -6,7 +6,9 @@ import { formatDistanceToNow, format } from 'date-fns';
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
-import type { Task, Member, Comment, Expense, Priority, ProofType } from '../lib/types';
+import type { Task, Member, Comment, Expense, Priority, ProofType, Event } from '../lib/types';
+import { PersonName, Avatar } from '../components/PersonSheet';
+import { confetti } from '../lib/confetti';
 import { PriorityBadge } from '../components/PriorityBadge';
 import { StatusBadge } from '../components/StatusBadge';
 import { MediaPreview } from '../components/MediaPreview';
@@ -72,6 +74,7 @@ export function TaskDetailScreen() {
   const { data: task, refetch } = useQuery({ queryKey: ['task', taskId], queryFn: () => api.get<Task>(`/tasks/${taskId}`) });
   const { data: comments = [], refetch: refetchComments } = useQuery({ queryKey: ['comments', taskId], queryFn: () => api.get<Comment[]>(`/tasks/${taskId}/comments`), refetchInterval: 20000 });
   const { data: expenses = [], refetch: refetchExpenses } = useQuery({ queryKey: ['expenses', taskId], queryFn: () => api.get<Expense[]>(`/tasks/${taskId}/expenses`), enabled: !!task });
+  const { data: event } = useQuery({ queryKey: ['event', task?.eventId], queryFn: () => api.get<Event>(`/events/${task!.eventId}`), enabled: !!task?.eventId });
   const { data: members = [] } = useQuery({ queryKey: ['members', task?.eventId], queryFn: () => api.get<Member[]>(`/events/${task!.eventId}/members`), enabled: !!task?.eventId });
 
   const myId = user?.userId;
@@ -97,7 +100,7 @@ export function TaskDetailScreen() {
   };
 
   // ── Mutations ──────────────────────────────────────────────────────────────
-  const claimM = useMutation({ mutationFn: () => api.post(`/tasks/${taskId}/claim`), onSuccess: () => { toast.success("You're on it!"); refetch(); }, onError: (e: Error) => toast.error(e.message) });
+  const claimM = useMutation({ mutationFn: () => api.post(`/tasks/${taskId}/claim`), onSuccess: () => { toast.success("You're on it! 🙌"); confetti({ count: 60 }); refetch(); }, onError: (e: Error) => toast.error(e.message) });
   const helpM = useMutation({
     mutationFn: () => api.post(`/tasks/${taskId}/request-help`, { additionalPeople: helpCount, reason: helpReason.trim() }),
     onSuccess: () => { toast.success(`Asked for ${helpCount} more — the task is back in Needs people`); setShowHelp(false); setHelpReason(''); setHelpCount(1); refetch(); },
@@ -117,7 +120,7 @@ export function TaskDetailScreen() {
       if (photo?.key && task?.taskId) {
         try { const r = await processMedia(photo.key, task.taskId); if (r.flagged) toast('Faces detected — photo visible to poster/admins only.', { icon: '⚠️' }); } catch { /* non-fatal */ }
       }
-      toast.success('Marked as done!'); setShowProof(false); setProofAttachments([]); refetch();
+      toast.success('Marked as done! 🎉'); confetti(); setShowProof(false); setProofAttachments([]); refetch();
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -130,7 +133,7 @@ export function TaskDetailScreen() {
 
   const reviewM = useMutation({
     mutationFn: (p: { verdict: 'approved' | 'needs_fixing'; reason?: string; kudosNote?: string; followUpTitle?: string; followUpDescription?: string; followUpDeadline?: string; followUpPeopleNeeded?: number; followUpPriority?: Priority }) => api.post(`/tasks/${taskId}/review`, p),
-    onSuccess: (_d, p) => { toast.success(p.verdict === 'approved' ? 'Approved with kudos! 🎉' : 'Follow-up task created'); setShowFixForm(false); refetch(); },
+    onSuccess: (_d, p) => { toast.success(p.verdict === 'approved' ? 'Approved with kudos! 🎉' : 'Follow-up task created'); if (p.verdict === 'approved') confetti({ count: 120 }); setShowFixForm(false); refetch(); },
     onError: (e: Error) => toast.error(e.message),
   });
 
@@ -149,6 +152,11 @@ export function TaskDetailScreen() {
     onSuccess: () => { refetchComments(); toast.success('Deleted'); },
     onError: (e: Error) => toast.error(e.message),
   });
+  const cancelM = useMutation({
+    mutationFn: () => api.delete(`/tasks/${taskId}`),
+    onSuccess: () => { toast.success('Task cancelled — everyone on it was told'); refetch(); },
+    onError: (e: Error) => toast.error(e.message),
+  });
   const expenseM = useMutation({
     mutationFn: () => api.post(`/tasks/${taskId}/expenses`, { amount: Number(expenseAmount), reason: expenseReason }),
     onSuccess: () => { toast.success('Request sent to the poster and admins'); setShowExpenseForm(false); setExpenseAmount(''); setExpenseReason(''); refetchExpenses(); },
@@ -158,19 +166,27 @@ export function TaskDetailScreen() {
   if (!task) return <div className="flex items-center justify-center h-screen text-gray-400">Loading...</div>;
 
   const isLate = task.deadline && new Date(task.deadline) < new Date() && !['done', 'approved'].includes(task.status);
-  const taskEditable = !['done', 'approved', 'cancelled'].includes(task.status);
+  // Once the event has ended everything except money is read-only
+  const ended = event?.status === 'ended';
+  const taskEditable = !ended && !['done', 'approved', 'cancelled'].includes(task.status);
+  const canAct = !ended && (event?.memberStatus ?? 'approved') === 'approved';
 
   return (
     <div className="min-h-screen bg-gray-50 pb-10">
-      <div className={`text-white px-4 pt-12 pb-4 ${isLate ? 'bg-red-600' : 'bg-indigo-600'}`}>
-        <div className="flex items-center gap-3 mb-3">
-          <button onClick={() => navigate(-1)} className="p-1"><ArrowLeft size={20} /></button>
+      <div className={`px-4 pt-10 pb-6 ${isLate ? 'text-white bg-gradient-to-r from-rose-600 to-red-700' : 'festive-header'}`}>
+        <div className="flex items-center gap-3 mb-3 max-w-3xl mx-auto">
+          <button onClick={() => navigate(-1)} className="p-2 glass-chip"><ArrowLeft size={18} /></button>
           <div className="flex-1 min-w-0">
+            {event && (
+              <button onClick={() => navigate(`/events/${task.eventId}`)} className="text-xs text-white/80 hover:text-white hover:underline truncate block">
+                🎪 {event.name} · board
+              </button>
+            )}
             <h1 className="text-lg font-bold leading-tight">{displayField(task, 'title')}</h1>
-            {originalField(task, 'title') && <p className="text-xs text-white/70 mt-0.5">{t('original')}: {originalField(task, 'title')}</p>}
+            {originalField(task, 'title') && <p className="text-xs text-white/70 mt-0.5">{t('original')}: <span data-notranslate>{originalField(task, 'title')}</span></p>}
           </div>
         </div>
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap max-w-3xl mx-auto">
           <PriorityBadge priority={task.priority} />
           <StatusBadge status={task.status} />
           {isLate && <span className="text-xs bg-red-500 px-2 py-0.5 rounded-full">LATE</span>}
@@ -180,12 +196,15 @@ export function TaskDetailScreen() {
         </div>
       </div>
 
-      <div className="px-4 py-4 space-y-4">
+      <div className="px-4 py-5 space-y-4 max-w-3xl mx-auto">
+        {ended && (
+          <p className="text-sm bg-purple-50 border border-purple-200 text-purple-800 rounded-xl px-3 py-2">🪔 This event has ended — the task is kept for the record and can't be changed. Money can still be settled.</p>
+        )}
         {/* Core details */}
-        <div className="bg-white rounded-xl p-4 space-y-3">
+        <div className="card p-4 space-y-3">
           {task.description && <p className="text-gray-700 whitespace-pre-line">{displayField(task, 'description')}</p>}
           {originalField(task, 'description') && (
-            <p className="text-xs text-gray-400 border-l-2 border-gray-200 pl-2"><span className="uppercase tracking-wide text-[10px] font-semibold mr-1">{t('original')}:</span>{originalField(task, 'description')}</p>
+            <p className="text-xs text-gray-400 border-l-2 border-gray-200 pl-2"><span className="uppercase tracking-wide text-[10px] font-semibold mr-1">{t('original')}:</span><span data-notranslate>{originalField(task, 'description')}</span></p>
           )}
           <div className="grid grid-cols-2 gap-3 text-sm">
             {task.deadline && <div><p className="text-xs text-gray-500">{t('deadline')}</p><p className={`font-medium ${isLate ? 'text-red-600' : 'text-gray-900'}`}>{format(new Date(task.deadline), 'dd MMM, h:mm a')}</p></div>}
@@ -203,7 +222,7 @@ export function TaskDetailScreen() {
               <div>
                 <p className="text-sm font-medium text-orange-700">{t('helpRequested')} · +{task.helpRequest.additionalPeople}</p>
                 <p className="text-xs text-orange-600">
-                  {memberMap[task.helpRequest.requestedBy]?.name || 'Someone'}{task.helpRequest.requestedAt ? ` · ${formatDistanceToNow(new Date(task.helpRequest.requestedAt), { addSuffix: true })}` : ''}
+                  <PersonName userId={task.helpRequest.requestedBy} name={memberMap[task.helpRequest.requestedBy]?.name} eventId={task.eventId} />{task.helpRequest.requestedAt ? ` · ${formatDistanceToNow(new Date(task.helpRequest.requestedAt), { addSuffix: true })}` : ''}
                   {task.helpRequest.reason ? ` — “${task.helpRequest.reason}”` : ''}
                 </p>
               </div>
@@ -211,16 +230,21 @@ export function TaskDetailScreen() {
           )}
         </div>
 
+        <p className="text-xs text-gray-500 px-1 -mt-1">
+          Posted by <PersonName userId={task.createdBy} name={task.createdBy === myId ? 'you' : memberMap[task.createdBy]?.name} eventId={task.eventId} className="text-gray-700" />
+          {task.createdAt && <> · {formatDistanceToNow(new Date(task.createdAt), { addSuffix: true })}</>}
+        </p>
+
         {/* People */}
         {task.claimedBy && task.claimedBy.length > 0 && (
-          <div className="bg-white rounded-xl p-4">
+          <div className="card p-4">
             <h3 className="text-sm font-semibold text-gray-700 mb-3">{t('peopleOnTask')}</h3>
             <div className="space-y-2">
               {task.claimedBy.map((uid) => { const m = memberMap[uid]; return (
                 <div key={uid} className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <div className="w-8 h-8 bg-indigo-100 rounded-full flex items-center justify-center text-sm font-medium text-indigo-600">{m?.name?.[0] || '?'}</div>
-                    <span className="text-sm text-gray-700">{m?.name || uid}</span>
+                    <Avatar userId={uid} name={m?.name} size={32} />
+                    <PersonName userId={uid} name={m?.name || 'Member'} eventId={task.eventId} className="text-sm text-gray-700" />
                   </div>
                   {m?.phone && <a href={`tel:${m.phone}`} className="p-1.5 bg-green-100 rounded-full"><Phone size={14} className="text-green-600" /></a>}
                 </div>
@@ -229,8 +253,8 @@ export function TaskDetailScreen() {
           </div>
         )}
 
-        {/* Actions */}
-        <div className="space-y-2">
+        {/* Actions (hidden once the event has ended) */}
+        {canAct && <div className="space-y-2">
           {(task.status === 'open' || task.status === 'help_requested' || (task.status === 'claimed' && task.claimedCount < task.peopleNeeded)) && !isClaimer && (
             <button onClick={() => claimM.mutate()} disabled={claimM.isPending} className="btn-primary w-full">{claimM.isPending ? '…' : t('takeTask')}</button>
           )}
@@ -290,14 +314,18 @@ export function TaskDetailScreen() {
               )}
             </div>
           )}
-        </div>
+        </div>}
 
         {/* Edit task */}
         {isApprover && taskEditable && (
           <button onClick={openEditForm} className="w-full border border-indigo-200 text-indigo-700 rounded-xl py-3 font-medium flex items-center justify-center gap-2"><Pencil size={16} /> Edit task details</button>
         )}
-        {showEdit && (
-          <div className="bg-white rounded-xl p-4 space-y-3">
+        {isApprover && taskEditable && (
+          <button onClick={() => { if (confirm('Cancel this task? People on it will be notified.')) cancelM.mutate(); }} disabled={cancelM.isPending}
+            className="w-full text-sm text-gray-500 hover:text-red-600 py-1">Cancel this task</button>
+        )}
+        {showEdit && taskEditable && (
+          <div className="card p-4 space-y-3">
             <input className="input" placeholder="Title" value={eTitle} onChange={(e) => setETitle(e.target.value)} />
             <textarea className="input resize-none h-16" placeholder="Description" value={eDesc} onChange={(e) => setEDesc(e.target.value)} />
             <div className="grid grid-cols-2 gap-3">
@@ -315,8 +343,8 @@ export function TaskDetailScreen() {
         )}
 
         {/* Proof submission */}
-        {showProof && (
-          <div className="bg-white rounded-xl p-4 space-y-3">
+        {showProof && canAct && (
+          <div className="card p-4 space-y-3">
             <h3 className="text-sm font-semibold">Add proof</h3>
             <textarea className="input resize-none h-20" placeholder="Add a note about what you did..." value={proofNote} onChange={(e) => setProofNote(e.target.value)} />
             <AttachmentPicker eventId={task.eventId} taskId={task.taskId} value={proofAttachments} onChange={setProofAttachments}
@@ -326,8 +354,8 @@ export function TaskDetailScreen() {
         )}
 
         {/* Expense form */}
-        {showExpenseForm && (
-          <div className="bg-white rounded-xl p-4 space-y-3">
+        {showExpenseForm && canAct && (
+          <div className="card p-4 space-y-3">
             <h3 className="text-sm font-semibold">Request money</h3>
             <input className="input" type="number" placeholder="Amount (₹)" value={expenseAmount} onChange={(e) => setExpenseAmount(e.target.value)} />
             <input className="input" placeholder="Reason" value={expenseReason} onChange={(e) => setExpenseReason(e.target.value)} />
@@ -337,7 +365,7 @@ export function TaskDetailScreen() {
 
         {/* Proof display */}
         {task.proof && (task.status === 'done' || task.status === 'approved') && (
-          <div className="bg-white rounded-xl p-4 space-y-2">
+          <div className="card p-4 space-y-2">
             <h3 className="text-sm font-semibold">Completion proof</h3>
             {task.status === 'approved' && task.kudos && (
               <p className="text-sm bg-green-50 text-green-700 rounded-lg px-3 py-2">🎉 Kudos{task.kudosNote ? ` — “${task.kudosNote}”` : ''}</p>
@@ -363,14 +391,14 @@ export function TaskDetailScreen() {
 
         {/* Edit history */}
         {task.editHistory && task.editHistory.length > 0 && (
-          <div className="bg-white rounded-xl p-4">
+          <div className="card p-4">
             <button className="flex items-center justify-between w-full" onClick={() => setShowHistory(!showHistory)}>
               <span className="text-sm font-semibold">Edit history ({task.editHistory.length})</span>
               {showHistory ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
             </button>
             {showHistory && <div className="mt-3 space-y-2">{task.editHistory.map((h, i) => (
               <div key={i} className="text-xs text-gray-500 border-l-2 border-gray-200 pl-2">
-                <p className="font-medium">{memberMap[h.editedBy]?.name || h.editedBy}</p>
+                <PersonName userId={h.editedBy} name={memberMap[h.editedBy]?.name || 'Member'} eventId={task.eventId} className="font-medium" />
                 <p>{format(new Date(h.editedAt), 'dd MMM, h:mm a')}</p>
               </div>
             ))}</div>}
@@ -378,7 +406,7 @@ export function TaskDetailScreen() {
         )}
 
         {/* Comments */}
-        <div className="bg-white rounded-xl p-4">
+        <div className="card p-4">
           <h3 className="text-sm font-semibold mb-3 flex items-center gap-2"><MessageCircle size={16} /> {t('comments')} ({comments.length})</h3>
           <div className="space-y-3 mb-4">
             {comments.map((c) => {
@@ -386,9 +414,9 @@ export function TaskDetailScreen() {
               const editing = editingCommentId === c.commentId;
               return (
                 <div key={c.commentId} className="flex gap-2">
-                  <div className="w-7 h-7 bg-indigo-100 rounded-full flex items-center justify-center text-xs font-medium text-indigo-600 flex-shrink-0">{c.userName?.[0] || '?'}</div>
+                  <Avatar userId={c.userId} name={c.userName} size={28} ring={false} />
                   <div className="flex-1">
-                    <p className="text-xs font-medium text-gray-700">{c.userName} <span className="text-gray-400 font-normal">· {formatDistanceToNow(new Date(c.createdAt), { addSuffix: true })}</span>{c.editedAt && <span className="text-gray-400"> · edited</span>}</p>
+                    <p className="text-xs font-medium text-gray-700"><PersonName userId={c.userId} name={c.userName} eventId={task.eventId} /> <span className="text-gray-400 font-normal">· {formatDistanceToNow(new Date(c.createdAt), { addSuffix: true })}</span>{c.editedAt && <span className="text-gray-400"> · edited</span>}</p>
                     {editing ? (
                       <div className="mt-1 space-y-2">
                         <textarea className="input resize-none h-16" value={editText} onChange={(e) => setEditText(e.target.value)} />
@@ -406,7 +434,7 @@ export function TaskDetailScreen() {
                             {a.kind === 'voice' && a.transcript && a.transcript !== c.text && <p className="text-xs text-gray-400 mt-1 italic">“{a.transcript}”</p>}
                           </div>
                         ))}
-                        {(mine || isApprover) && (
+                        {(mine || isApprover) && !ended && (
                           <div className="flex gap-3 mt-1">
                             {mine && <button onClick={() => { setEditingCommentId(c.commentId); setEditText(c.text); }} className="text-xs text-indigo-600">Edit</button>}
                             <button onClick={() => commentDelM.mutate(c.commentId)} className="text-xs text-red-500">Delete</button>
@@ -419,6 +447,9 @@ export function TaskDetailScreen() {
               );
             })}
           </div>
+          {ended ? (
+            <p className="text-xs text-gray-400 text-center">Comments are closed — the event has ended.</p>
+          ) : (<>
           <div className="flex gap-2">
             <input className="input flex-1" placeholder={t('addComment')} value={comment} onChange={(e) => setComment(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && (comment.trim() || commentAttachments.length) && !commentM.isPending) commentM.mutate(); }} />
             <button onClick={() => (comment.trim() || commentAttachments.length) && commentM.mutate()} disabled={commentM.isPending || (!comment.trim() && !commentAttachments.length)}
@@ -428,6 +459,7 @@ export function TaskDetailScreen() {
             <AttachmentPicker compact eventId={task.eventId} taskId={taskId} value={commentAttachments} onChange={setCommentAttachments}
               onTranscript={(tx) => setComment((c) => (c ? `${c} ${tx}` : tx))} />
           </div>
+          </>)}
         </div>
       </div>
     </div>

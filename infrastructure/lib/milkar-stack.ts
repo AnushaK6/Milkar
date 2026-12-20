@@ -570,6 +570,7 @@ export class MilkarStack extends cdk.Stack {
 
     // Translations
     addRoute(apigwv2.HttpMethod.POST,   '/translate',                 translationsFn);
+    addRoute(apigwv2.HttpMethod.POST,   '/translate/batch',           translationsFn);
 
     // Media
     addRoute(apigwv2.HttpMethod.POST,   '/media/presign',             mediaFn);

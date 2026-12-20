@@ -75,7 +75,7 @@ export function TaskCreationModal({ eventId, onClose, onCreated }: Props) {
   };
 
   const aiSuggestMutation = useMutation({
-    mutationFn: (text: string) => api.post<{ suggestion: AISuggestion }>('/ai/suggest-task', { rawText: text }),
+    mutationFn: (text: string) => api.post<{ suggestion: AISuggestion }>('/ai/suggest-task', { rawText: text, tzOffset: new Date().getTimezoneOffset() }),
     onSuccess: (data) => {
       const s = data.suggestion;
       setSuggestion(s);

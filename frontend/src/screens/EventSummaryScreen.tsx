@@ -1,3 +1,6 @@
+import { PersonName, Avatar } from '../components/PersonSheet';
+import { confetti } from '../lib/confetti';
+import { useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Star, CheckCircle, ClipboardList, Users, Trophy, IndianRupee, Share2 } from 'lucide-react';
@@ -48,12 +51,21 @@ export function EventSummaryScreen() {
     } catch { /* user cancelled */ }
   };
 
+  // A little celebration the first time the wrap-up is opened per event
+  useEffect(() => {
+    if (!data?.isFinal || !eventId) return;
+    const k = `milkar.celebrated.${eventId}`;
+    if (sessionStorage.getItem(k)) return;
+    sessionStorage.setItem(k, '1');
+    confetti({ count: 140, originY: 0.35 });
+  }, [data?.isFinal, eventId]);
+
   const p = data?.personal;
   const s = data?.stats;
   const completion = s && s.totalTasks ? Math.round((s.completedTasks / s.totalTasks) * 100) : 0;
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-indigo-600 via-violet-600 to-fuchsia-600 text-white">
+    <div className="min-h-screen festive-header text-white">
       <div className="px-4 pt-12 pb-6 max-w-2xl mx-auto">
         <div className="flex items-center gap-3 mb-5">
           <button onClick={() => navigate(-1)} className="p-1 -ml-1"><ArrowLeft size={20} /></button>
@@ -128,9 +140,9 @@ export function EventSummaryScreen() {
                 {s.leaderboard.map((r, i) => (
                   <div key={r.userId} className="flex items-center gap-3 py-2">
                     <span className="w-6 text-center">{r.tasksCompleted > 0 && i < 3 ? medal[i] : <span className="text-xs text-gray-400">{i + 1}</span>}</span>
-                    <div className="w-8 h-8 rounded-full bg-indigo-100 text-indigo-600 flex items-center justify-center text-sm font-semibold">{r.name[0]}</div>
+                    <Avatar userId={r.userId} name={r.name} size={32} ring={false} />
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium truncate">{r.name}</p>
+                      <PersonName userId={r.userId} name={r.name} eventId={data?.event.eventId} className="text-sm font-medium truncate block" />
                       <p className="text-xs text-gray-400 capitalize">{r.role}{r.tasksPosted ? ` · posted ${r.tasksPosted}` : ''}</p>
                     </div>
                     <div className="text-right text-xs">
@@ -153,7 +165,7 @@ export function EventSummaryScreen() {
               </div>
               {data.money.people.filter((m) => m.owed > 0).map((m) => (
                 <div key={m.userId} className="flex items-center justify-between text-sm py-1.5">
-                  <span>{m.name}</span><span className="font-medium text-rose-600">owed {rupees(m.owed)}</span>
+                  <PersonName userId={m.userId} name={m.name} eventId={data?.event.eventId} /><span className="font-medium text-rose-600">owed {rupees(m.owed)}</span>
                 </div>
               ))}
               {data.money.totalOwed > 0 && (

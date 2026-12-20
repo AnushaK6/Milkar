@@ -185,6 +185,12 @@ exports.handler = async (event) => {
     const role = await getRole(eventId, userId);
     if (!role) return err('Forbidden', 403);
 
+    // Ended events are read-only (money is handled by the expenses service)
+    if (method !== 'GET') {
+      const evStatus = await db.get(process.env.EVENTS_TABLE, { eventId });
+      if (evStatus.Item?.status === 'ended') return err("This event has ended — it's read-only now", 403);
+    }
+
     // GET /tasks/:taskId
     if (method === 'GET' && path === `/tasks/${taskId}`) {
       const user = await db.get(process.env.USERS_TABLE, { userId });
@@ -270,8 +276,6 @@ exports.handler = async (event) => {
       await requireApproved(eventId, userId);
       if (task.claimedBy?.includes(userId)) return err('You already claimed this task');
       if (task.status === STATUS.DONE || task.status === STATUS.APPROVED) return err('Task is already done');
-      const evForClaim = await db.get(process.env.EVENTS_TABLE, { eventId });
-      if (evForClaim.Item?.status === 'ended') return err('This event has ended');
 
       try {
         await db.update(

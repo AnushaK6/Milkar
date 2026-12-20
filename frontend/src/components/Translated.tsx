@@ -13,7 +13,7 @@ export function Translated({ original, translated, className = '', originalClass
       <span className={className}>{text}</span>
       {orig && (
         <span className={`block mt-1 text-xs text-gray-400 ${originalClassName}`}>
-          <span className="uppercase tracking-wide text-[10px] font-semibold mr-1">{t('original')}:</span>{orig}
+          <span className="uppercase tracking-wide text-[10px] font-semibold mr-1">{t('original')}:</span><span data-notranslate>{orig}</span>
         </span>
       )}
     </>

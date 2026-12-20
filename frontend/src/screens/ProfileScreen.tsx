@@ -39,7 +39,7 @@ export function ProfileScreen() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <div className="bg-indigo-600 text-white px-4 pt-12 pb-6">
+      <div className="festive-header px-4 pt-12 pb-6">
         <div className="flex items-center gap-3">
           <button onClick={() => navigate(-1)}><ArrowLeft size={20} /></button>
           <h1 className="text-lg font-bold">Profile</h1>
@@ -59,7 +59,7 @@ export function ProfileScreen() {
           <div>
             <label className="text-xs text-gray-500 mb-1 block">Preferred language</label>
             <select className="input" value={language} onChange={(e) => setLanguage(e.target.value)}>
-              {LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
+              {LANGUAGES.map((l) => <option key={l.code} value={l.code} translate="no">{l.label}</option>)}
             </select>
           </div>
           <div>

@@ -37,49 +37,21 @@ const fallback: LanguageContextValue = {
 
 const LanguageContext = createContext<LanguageContextValue>(fallback);
 
-const uiCacheKey = (lang: string) => `milkar.ui.${lang}.v1`;
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
   const { user, refreshUser } = useAuth();
   const queryClient = useQueryClient();
   const [showOriginal, setShowOriginal] = useState(false);
   const lang = user?.preferredLanguage || 'en';
-  const [fetchedUi, setFetchedUi] = useState<Record<string, Partial<Record<UIKey, string>>>>({});
-
   // Content is localized server-side per viewer, so refetch everything when
   // the language changes.
   useEffect(() => {
     queryClient.invalidateQueries();
   }, [lang, queryClient]);
 
-  // UI labels: Hindi is hand-written; other languages are machine-translated
-  // once through the backend (which caches per language) and kept locally.
-  const uiStrings = useMemo<Partial<Record<UIKey, string>>>(() => {
-    if (lang === 'en') return {};
-    if (lang === 'hi') return HINDI_STRINGS;
-    if (fetchedUi[lang]) return fetchedUi[lang];
-    try { return JSON.parse(localStorage.getItem(uiCacheKey(lang)) || '{}'); } catch { return {}; }
-  }, [lang, fetchedUi]);
-
-  useEffect(() => {
-    if (lang === 'en' || lang === 'hi' || localStorage.getItem(uiCacheKey(lang))) return;
-    let alive = true;
-    (async () => {
-      const entries = Object.entries(UI_STRINGS) as [UIKey, string][];
-      const out: Partial<Record<UIKey, string>> = {};
-      await Promise.all(entries.map(async ([k, v]) => {
-        try {
-          const r = await api.post<{ translatedText: string }>('/translate', { text: v, targetLanguage: lang, sourceLanguage: 'en' });
-          if (r.translatedText && r.translatedText !== v) out[k] = r.translatedText;
-        } catch { /* keep English */ }
-      }));
-      if (!alive) return;
-      setFetchedUi((prev) => ({ ...prev, [lang]: out }));
-      // only cache a useful result so a temporary outage is retried next time
-      if (Object.keys(out).length > entries.length / 2) localStorage.setItem(uiCacheKey(lang), JSON.stringify(out));
-    })();
-    return () => { alive = false; };
-  }, [lang]);
+  // Hindi labels are hand-written; every other language's UI text is handled
+  // by <AutoTranslate/>, which translates the rendered English in place.
+  const uiStrings = useMemo<Partial<Record<UIKey, string>>>(() => (lang === 'hi' ? HINDI_STRINGS : {}), [lang]);
 
   const translatedField = useCallback((task: Task, field: Field) => {
     const tr = task.translations?.[lang];

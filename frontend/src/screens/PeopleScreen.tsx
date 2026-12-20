@@ -1,3 +1,4 @@
+import { PersonName, Avatar } from '../components/PersonSheet';
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -27,7 +28,9 @@ export function PeopleScreen() {
     queryFn: () => api.get<Member[]>(`/events/${eventId}/members`),
   });
 
-  const isAdmin = event?.role === 'creator' || event?.role === 'admin';
+  const ended = event?.status === 'ended';
+  // Membership is frozen once the event ends
+  const isAdmin = !ended && (event?.role === 'creator' || event?.role === 'admin');
   const isCreator = event?.role === 'creator';
   const [showInvite, setShowInvite] = useState(false);
   const inviteLink = event ? `${window.location.origin}/#/join/${event.inviteCode}` : '';
@@ -59,21 +62,21 @@ export function PeopleScreen() {
 
   return (
     <div className="min-h-screen bg-gray-50 pb-20">
-      <div className="bg-indigo-600 text-white px-4 pt-12 pb-4">
+      <div className="festive-header px-4 pt-12 pb-4">
         <div className="flex items-center gap-3">
-          <button onClick={() => navigate(`/events/${eventId}`)}><ArrowLeft size={20} /></button>
+          <button onClick={() => navigate(`/events/${eventId}`)} className="p-2 glass-chip"><ArrowLeft size={18} /></button>
           <h1 className="text-lg font-bold flex-1">People</h1>
-          <span className="text-indigo-200 text-sm">({approved.length} members)</span>
-          <button
+          <span className="text-white/80 text-sm">({approved.length} members)</span>
+          {!ended && <button
             onClick={() => setShowInvite(true)}
-            className="p-2 bg-indigo-500 rounded-full"
+            className="p-2 glass-chip"
             title="Invite / share"
           >
             <UserPlus size={16} />
-          </button>
+          </button>}
           <button
             onClick={() => { navigator.clipboard.writeText(`${event?.inviteCode || ''} — ${inviteLink}`); toast.success('Invite code + link copied'); }}
-            className="p-2 bg-indigo-500 rounded-full"
+            className="p-2 glass-chip"
             title="Copy invite code/link"
           >
             <Share2 size={16} />
@@ -97,13 +100,13 @@ export function PeopleScreen() {
         </div>
       )}
 
-      <div className="px-4 py-4 space-y-3">
+      <div className="px-4 py-5 space-y-3 max-w-2xl mx-auto">
         {tab === 'pending' && isAdmin && (
           <>
             {pending.map((m) => (
-              <div key={m.userId} className="bg-white rounded-xl p-4 flex items-center justify-between">
+              <div key={m.userId} className="card p-4 flex items-center justify-between">
                 <div>
-                  <p className="font-medium text-gray-900">{m.name}</p>
+                  <PersonName userId={m.userId} name={m.name} eventId={eventId} className="font-medium text-gray-900" />
                   <p className="text-sm text-gray-500">{m.email}</p>
                 </div>
                 <button
@@ -118,15 +121,13 @@ export function PeopleScreen() {
         )}
 
         {tab === 'members' && approved.map((m) => (
-          <div key={m.userId} className="bg-white rounded-xl p-4">
+          <div key={m.userId} className="card p-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-indigo-100 rounded-full flex items-center justify-center text-sm font-semibold text-indigo-600">
-                  {m.name?.[0] || '?'}
-                </div>
+                <Avatar userId={m.userId} name={m.name} size={40} ring={false} />
                 <div>
                   <div className="flex items-center gap-2">
-                    <p className="font-medium text-gray-900">{m.name}</p>
+                    <PersonName userId={m.userId} name={m.name} eventId={eventId} className="font-medium text-gray-900" />
                     <span className={`text-xs px-1.5 py-0.5 rounded-full ${roleBadge[m.role]}`}>{m.role}</span>
                     {m.userId === user?.userId && <span className="text-xs text-gray-400">(you)</span>}
                   </div>

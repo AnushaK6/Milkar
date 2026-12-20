@@ -4,6 +4,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'react-hot-toast';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { LanguageProvider } from './contexts/LanguageContext';
+import { AutoTranslate } from './components/AutoTranslate';
+import { PersonSheetProvider } from './components/PersonSheet';
 import { AuthScreen } from './screens/AuthScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { EventScreen } from './screens/EventScreen';
@@ -73,7 +75,10 @@ export default function App() {
       <HashRouter>
         <AuthProvider>
           <LanguageProvider>
-            <AppRoutes />
+            <AutoTranslate />
+            <PersonSheetProvider>
+              <AppRoutes />
+            </PersonSheetProvider>
             <Toaster position="top-center" toastOptions={{ duration: 3000 }} />
           </LanguageProvider>
         </AuthProvider>

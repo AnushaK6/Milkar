@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Plus, Bell, Settings, Share2, Trophy, Flag, Hourglass } from 'lucide-react';
+import { ArrowLeft, Plus, Bell, Settings, Share2, Trophy, Flag, Hourglass, ChevronDown, ChevronUp } from 'lucide-react';
+import { confetti } from '../lib/confetti';
+import { useNow } from '../lib/useNow';
 import { LanguageMenu } from '../components/LanguageMenu';
 import { TaskFilters } from '../components/TaskFilters';
 import { applyTaskFilters, activeFilterCount, EMPTY_FILTERS, type TaskFilterState } from '../lib/taskFilters';
@@ -18,7 +20,10 @@ import { InviteModal } from '../components/InviteModal';
 import { useMutation } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 
-type Tab = 'needs_people' | 'claimed' | 'done' | 'mine';
+type Scope = 'all' | 'mine' | 'posted';
+type ColumnKey = 'needs' | 'progress' | 'done';
+
+interface ExpenseLite { status: string; canApprove?: boolean }
 
 export function EventScreen() {
   const { eventId } = useParams<{ eventId: string }>();
@@ -30,12 +35,16 @@ export function EventScreen() {
     mutationFn: () => api.post(`/events/${eventId}/end`),
     onSuccess: () => {
       toast.success('Event ended — thank-you notes sent to everyone 🎉');
+      confetti({ count: 160, originY: 0.4 });
       setShowEndConfirm(false);
       navigate(`/events/${eventId}/summary`);
     },
     onError: (e: Error) => toast.error(e.message),
   });
-  const [activeTab, setActiveTab] = useState<Tab>('needs_people');
+  const scopeKey = `milkar.scope.${eventId}`;
+  const [scope, setScopeState] = useState<Scope>(() => (sessionStorage.getItem(scopeKey) as Scope) || 'all');
+  const setScope = (s: Scope) => { setScopeState(s); sessionStorage.setItem(scopeKey, s); };
+  const [expanded, setExpanded] = useState<Record<ColumnKey, boolean>>({ needs: false, progress: false, done: false });
   const [showCreate, setShowCreate] = useState(false);
   // Filters persist per event for the browser session
   const filterKey = `milkar.filters.${eventId}`;
@@ -72,45 +81,45 @@ export function EventScreen() {
   });
   const unreadHere = notifications.filter((n) => !n.read && (!n.eventId || n.eventId === eventId)).length;
 
-  const myUserId = user?.userId;
+  const now = useNow();
+  const myUserId = user?.userId || '';
   const isAdmin = event?.role === 'creator' || event?.role === 'admin';
   const approvedMember = (event?.memberStatus ?? 'approved') === 'approved';
+  const ended = event?.status === 'ended';
+
+  const { data: money } = useQuery({
+    queryKey: ['event-expenses', eventId],
+    queryFn: () => api.get<{ expenses: ExpenseLite[] }>(`/events/${eventId}/expenses`),
+    enabled: !!event && approvedMember,
+  });
+  const moneyToApprove = (money?.expenses || []).filter((e) => e.status === 'pending' && e.canApprove).length;
 
   const filteredTasks = applyTaskFilters(tasks, filters, {
     userId: myUserId,
     text: (t) => `${displayField(t, 'title')} ${displayField(t, 'description')}`,
   });
+  const scoped = filteredTasks.filter((tk) =>
+    scope === 'mine' ? tk.claimedBy?.includes(myUserId)
+      : scope === 'posted' ? tk.createdBy === myUserId
+        : true);
 
   // Order comes from the chosen sort (default: late first, then priority, then deadline)
-  const needsPeopleTasks = filteredTasks
-    .filter((t) => t.status === 'open' || t.status === 'help_requested' ||
-      t.status === 'escalated' ||
-      (t.status === 'claimed' && t.claimedCount < t.peopleNeeded));
+  const isFinished = (tk: Task) => tk.status === 'done' || tk.status === 'approved' || tk.status === 'needs_fixing';
+  const needsPeopleTasks = scoped.filter((tk) => !isFinished(tk) && tk.status !== 'cancelled' && (tk.claimedCount || 0) < tk.peopleNeeded);
+  const claimedTasks = scoped.filter((tk) => !isFinished(tk) && tk.status !== 'cancelled' && (tk.claimedCount || 0) >= tk.peopleNeeded);
+  const doneTasks = scoped.filter(isFinished);
 
-  const claimedTasks = filteredTasks.filter((t) =>
-    (t.status === 'claimed' || t.status === 'help_requested') && t.claimedCount >= t.peopleNeeded
-  );
-
-  const doneTasks = filteredTasks.filter((t) =>
-    t.status === 'done' || t.status === 'approved' || t.status === 'needs_fixing'
-  );
-
-  const mineTasks = filteredTasks.filter(
-    (t) => t.claimedBy?.includes(myUserId || '') || t.createdBy === myUserId
-  );
-
-  const volunteered = filteredTasks.filter(
-    (t) => t.claimedBy?.includes(myUserId || '') && t.createdBy !== myUserId
-  );
-  const posted = filteredTasks.filter((t) => t.createdBy === myUserId);
-
-  const tabTasks = { needs_people: needsPeopleTasks, claimed: claimedTasks, done: doneTasks, mine: mineTasks };
-  const currentTasks = tabTasks[activeTab];
-  // Needs-people stays one focused column; other tabs lay cards out side by side
-  // on wider screens (especially the Mine tab).
-  const listLayout = activeTab === 'needs_people'
-    ? 'space-y-3'
-    : 'grid grid-cols-1 sm:grid-cols-2 gap-3 items-start';
+  // "For you" — the things that need *me*, pulled up from everywhere
+  const myActive = tasks.filter((tk) => tk.claimedBy?.includes(myUserId) && !isFinished(tk) && tk.status !== 'cancelled');
+  const myNeedsFixing = tasks.filter((tk) => tk.claimedBy?.includes(myUserId) && tk.status === 'needs_fixing');
+  const reviewsForMe = tasks.filter((tk) => tk.createdBy === myUserId && tk.status === 'done');
+  const pendingMembers = isAdmin ? members.filter((m) => m.status === 'pending').length : 0;
+  const lateCount = tasks.filter((tk) => tk.deadline && new Date(tk.deadline).getTime() < now && !isFinished(tk) && tk.status !== 'cancelled').length;
+  const openSpots = tasks.filter((tk) => !isFinished(tk) && tk.status !== 'cancelled')
+    .reduce((n, tk) => n + Math.max(0, tk.peopleNeeded - (tk.claimedCount || 0)), 0);
+  const total = tasks.filter((tk) => tk.status !== 'cancelled').length;
+  const doneCount = tasks.filter((tk) => tk.status === 'done' || tk.status === 'approved').length;
+  const pct = total ? Math.round((doneCount / total) * 100) : 0;
 
   const dateRange = event
     ? (event.startDate || event.endDate
@@ -120,208 +129,191 @@ export function EventScreen() {
 
   const memberMap = Object.fromEntries(members.map((m) => [m.userId, m]));
 
+  const forYou = [
+    myNeedsFixing.length > 0 && { key: 'fix', emoji: '🛠️', title: `${myNeedsFixing.length} to fix`, sub: 'Sent back by the poster', tone: 'from-rose-500 to-orange-500', onClick: () => navigate(`/tasks/${myNeedsFixing[0].taskId}`) },
+    { key: 'mine', emoji: '🙋', title: `${myActive.length} I'm on`, sub: myActive[0] ? displayField(myActive[0], 'title') : 'Pick something below', tone: 'from-pink-500 to-fuchsia-600', onClick: () => setScope('mine') },
+    reviewsForMe.length > 0 && { key: 'review', emoji: '✅', title: `${reviewsForMe.length} to review`, sub: 'Marked done on tasks you posted', tone: 'from-amber-400 to-orange-500', onClick: () => reviewsForMe.length === 1 ? navigate(`/tasks/${reviewsForMe[0].taskId}`) : setScope('posted') },
+    pendingMembers > 0 && { key: 'members', emoji: '👋', title: `${pendingMembers} waiting to join`, sub: 'Approve new members', tone: 'from-sky-500 to-indigo-500', onClick: () => navigate(`/events/${eventId}/people`) },
+    moneyToApprove > 0 && { key: 'money', emoji: '💰', title: `${moneyToApprove} money request${moneyToApprove > 1 ? 's' : ''}`, sub: 'Need your approval', tone: 'from-emerald-500 to-teal-500', onClick: () => navigate(`/events/${eventId}/money`) },
+  ].filter(Boolean) as Array<{ key: string; emoji: string; title: string; sub: string; tone: string; onClick: () => void }>;
+
+  const columns: Array<{ key: ColumnKey; title: string; emoji: string; tasks: Task[]; tint: string }> = [
+    { key: 'needs', title: t('needsPeople'), emoji: '🙌', tasks: needsPeopleTasks, tint: 'bg-orange-50/80 border-orange-100' },
+    { key: 'progress', title: t('claimed'), emoji: '⏳', tasks: claimedTasks, tint: 'bg-pink-50/70 border-pink-100' },
+    { key: 'done', title: t('done'), emoji: '🎉', tasks: doneTasks, tint: 'bg-emerald-50/70 border-emerald-100' },
+  ];
+  const COLLAPSED = 4;
+
   return (
-    <div className="min-h-screen bg-gray-50 pb-20">
-      {/* Header */}
-      <div className="bg-indigo-600 text-white px-4 pt-12 pb-4">
-        <div className="flex items-center gap-3 mb-2">
-          <button onClick={() => navigate('/')} className="p-1">
-            <ArrowLeft size={20} />
-          </button>
-          <div className="flex-1">
-            <h1 className="text-lg font-bold">{event?.name}</h1>
-            <p className="text-indigo-200 text-xs">
-              {dateRange} {event?.place && `· ${event.place}`}
-            </p>
+    <div className="min-h-screen bg-gray-50 pb-24">
+      {/* Header + hero */}
+      <div className="festive-header px-4 pt-10 pb-8">
+        <div className="max-w-6xl mx-auto">
+          <div className="flex items-center gap-2 mb-3">
+            <button onClick={() => navigate('/')} className="p-2 glass-chip" title="All events"><ArrowLeft size={18} /></button>
+            <div className="flex-1 min-w-0">
+              <h1 className="text-xl font-extrabold truncate">{event?.name}</h1>
+              <p className="text-white/80 text-xs truncate">{dateRange} {event?.place && `· ${event.place}`}</p>
+            </div>
+            <button onClick={() => setShowNotifications(true)} className="relative p-2 glass-chip">
+              <Bell size={16} />
+              {unreadHere > 0 && <span className="absolute -top-1 -right-1 bg-amber-400 text-amber-950 font-bold text-[10px] rounded-full px-1.5 min-w-[18px]">{unreadHere > 9 ? '9+' : unreadHere}</span>}
+            </button>
+            <LanguageMenu />
+            {event && !ended && (
+              <button onClick={() => setShowInvite(true)} className="p-2 glass-chip" title="Invite / share"><Share2 size={16} /></button>
+            )}
+            {isAdmin && !ended && (
+              <button onClick={() => setShowEditEvent(true)} className="p-2 glass-chip" title="Edit event"><Settings size={16} /></button>
+            )}
           </div>
-          <button onClick={() => setShowNotifications(true)} className="relative p-2 bg-indigo-500 rounded-full">
-            <Bell size={16} />
-            {unreadHere > 0 && <span className="absolute -top-1 -right-1 bg-red-500 text-white text-xs rounded-full px-1.5 min-w-[18px]">{unreadHere > 9 ? '9+' : unreadHere}</span>}
-          </button>
-          <LanguageMenu />
-          {event && (
-            <button onClick={() => setShowInvite(true)} className="p-2 bg-indigo-500 rounded-full" title="Invite / share">
-              <Share2 size={16} />
-            </button>
-          )}
-          {isAdmin && (
-            <button onClick={() => setShowEditEvent(true)} className="p-2 bg-indigo-500 rounded-full" title="Edit event">
-              <Settings size={16} />
-            </button>
-          )}
-        </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          {event?.role && (
-            <span className="text-xs bg-white/15 px-2 py-1 rounded-full capitalize">{event.role}</span>
-          )}
-          <span className="flex-1" />
-          {approvedMember && event && (
-            <button onClick={() => navigate(`/events/${eventId}/summary`)} className="text-xs bg-white/15 hover:bg-white/25 px-2.5 py-1 rounded-full font-medium flex items-center gap-1">
-              <Trophy size={12} /> {t('summary')}
-            </button>
-          )}
-          {event?.role === 'creator' && event?.status === 'active' && (
-            <button onClick={() => setShowEndConfirm(true)} className="text-xs bg-rose-500 hover:bg-rose-600 text-white px-2.5 py-1 rounded-full font-medium flex items-center gap-1" title={t('endEvent')}>
-              <Flag size={12} /> {t('endEvent')}
-            </button>
-          )}
-        </div>
-      </div>
 
-      {/* Tabs */}
-      <div className="bg-white border-b border-gray-200 sticky top-0 z-10">
-        <div className="flex overflow-x-auto">
-          {[
-            { key: 'needs_people', label: t('needsPeople'), count: needsPeopleTasks.length },
-            { key: 'claimed', label: t('claimed'), count: claimedTasks.length },
-            { key: 'done', label: t('done'), count: doneTasks.length },
-            { key: 'mine', label: t('mine'), count: mineTasks.length },
-          ].map((tab) => (
-            <button
-              key={tab.key}
-              onClick={() => setActiveTab(tab.key as Tab)}
-              className={`flex-shrink-0 px-4 py-3 text-sm font-medium border-b-2 transition-colors ${
-                activeTab === tab.key
-                  ? 'border-indigo-600 text-indigo-600'
-                  : 'border-transparent text-gray-500 hover:text-gray-700'
-              }`}
-            >
-              {tab.label}
-              {tab.count > 0 && (
-                <span className={`ml-1.5 text-xs px-1.5 py-0.5 rounded-full ${
-                  activeTab === tab.key ? 'bg-indigo-100 text-indigo-600' : 'bg-gray-100 text-gray-500'
-                }`}>
-                  {tab.count}
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Search + fine-grained filters */}
-      <TaskFilters value={filters} onChange={setFilters} open={showFilters} onToggle={() => setShowFilters((v) => !v)}
-        resultCount={filteredTasks.length} />
-
-      {/* Ended event banner */}
-      {event?.status === 'ended' && (
-        <div className="mx-4 mt-4 bg-purple-50 border border-purple-200 rounded-xl p-4 flex items-center justify-between">
-          <div>
-            <p className="text-sm font-semibold text-purple-800">{t('eventEnded')}</p>
-            <p className="text-xs text-purple-600">Your thank-you note and the event wrap-up are ready</p>
-          </div>
-          <button
-            onClick={() => navigate(`/events/${eventId}/summary`)}
-            className="bg-purple-600 text-white text-xs font-medium px-3 py-2 rounded-lg ml-3 flex-shrink-0"
-          >
-            {t('viewSummary')} →
-          </button>
-        </div>
-      )}
-
-      {/* Pending approval banner */}
-      {event && !approvedMember && (
-        <div className="mx-4 mt-4 bg-amber-50 border border-amber-200 rounded-xl p-4 flex items-center gap-3">
-          <Hourglass size={18} className="text-amber-500 flex-shrink-0" />
-          <div>
-            <p className="text-sm font-semibold text-amber-800">Waiting for approval</p>
-            <p className="text-xs text-amber-700">An admin has been notified. You can look around; you'll be able to take tasks once approved.</p>
-          </div>
-        </div>
-      )}
-
-      {/* Task list */}
-      {activeTab === 'mine' ? (
-        <div className="px-4 py-4 space-y-6">
-          <section>
-            <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">
-              {t('volunteered')} ({volunteered.length})
-            </h3>
-            {volunteered.length === 0 ? (
-              <p className="text-sm text-gray-400 py-2">Nothing claimed yet</p>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
-                {volunteered.map((task) => (
-                  <TaskCard
-                    key={task.taskId}
-                    task={task}
-                    currentUserId={myUserId || ''}
-                    memberMap={memberMap}
-                    onUpdate={refetchTasks}
-                    onClick={() => navigate(`/tasks/${task.taskId}`)}
-                    displayTitle={displayField(task, 'title')}
-                  />
-                ))}
+          <div className="flex items-center gap-4">
+            <ProgressRing pct={pct} />
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-semibold">{doneCount} of {total} tasks done</p>
+              <div className="flex gap-1.5 flex-wrap mt-1.5">
+                <span className="text-xs bg-white/20 px-2 py-0.5 rounded-full">🙌 {openSpots} spots open</span>
+                {lateCount > 0 && <span className="text-xs bg-rose-500/80 px-2 py-0.5 rounded-full">⚠ {lateCount} late</span>}
+                <span className="text-xs bg-white/20 px-2 py-0.5 rounded-full">👥 {members.filter((m) => m.status === 'approved').length}</span>
+                {event?.role && <span className="text-xs bg-white/20 px-2 py-0.5 rounded-full capitalize">{event.role}</span>}
               </div>
-            )}
-          </section>
-
-          <section>
-            <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">
-              {t('postedByMe')} ({posted.length})
-            </h3>
-            {posted.length === 0 ? (
-              <p className="text-sm text-gray-400 py-2">You haven't posted tasks</p>
-            ) : (
-              <>
-                <p className="text-xs text-gray-400 mb-2">
-                  Status and reviews of everything you posted live here — tap a card to review completions.
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
-                  {posted.map((task) => (
-                    <div key={task.taskId} className="relative">
-                      {task.status === 'done' && (
-                        <span className="absolute top-2 right-2 z-10 bg-amber-500 text-white text-xs px-2 py-0.5 rounded-full shadow">
-                          Review needed
-                        </span>
-                      )}
-                      <TaskCard
-                        task={task}
-                        currentUserId={myUserId || ''}
-                        memberMap={memberMap}
-                        onUpdate={refetchTasks}
-                        onClick={() => navigate(`/tasks/${task.taskId}`)}
-                    displayTitle={displayField(task, 'title')}
-                      />
-                    </div>
-                  ))}
-                </div>
-              </>
-            )}
-          </section>
-        </div>
-      ) : (
-        <div className={`px-4 py-4 ${listLayout}`}>
-          {currentTasks.length === 0 ? (
-            <div className="text-center py-12 sm:col-span-2">
-              <p className="text-gray-400">{t('noTasks')}</p>
-              {activeFilterCount(filters) > 0 && (
-                <button onClick={() => setFilters({ ...EMPTY_FILTERS, sort: filters.sort })} className="mt-2 text-sm text-indigo-600 font-medium">Clear filters</button>
+            </div>
+            <div className="flex flex-col gap-1.5 items-end">
+              {approvedMember && event && (
+                <button onClick={() => navigate(`/events/${eventId}/summary`)} className="text-xs glass-chip px-2.5 py-1 font-semibold flex items-center gap-1">
+                  <Trophy size={12} /> {t('summary')}
+                </button>
+              )}
+              {event?.role === 'creator' && !ended && (
+                <button onClick={() => setShowEndConfirm(true)} className="text-xs bg-white text-rose-600 hover:bg-rose-50 px-2.5 py-1 rounded-full font-semibold flex items-center gap-1" title={t('endEvent')}>
+                  <Flag size={12} /> {t('endEvent')}
+                </button>
               )}
             </div>
-          ) : (
-            currentTasks.map((task) => (
-              <TaskCard
-                key={task.taskId}
-                task={task}
-                currentUserId={myUserId || ''}
-                memberMap={memberMap}
-                onUpdate={refetchTasks}
-                onClick={() => navigate(`/tasks/${task.taskId}`)}
-                    displayTitle={displayField(task, 'title')}
-              />
-            ))
-          )}
+          </div>
         </div>
-      )}
+      </div>
+
+      <div className="max-w-6xl mx-auto">
+        {/* Ended event banner */}
+        {ended && (
+          <div className="mx-4 mt-5 bg-gradient-to-r from-purple-50 to-pink-50 border border-purple-200 rounded-2xl p-4 flex items-center justify-between">
+            <div>
+              <p className="text-sm font-bold text-purple-800">🪔 {t('eventEnded')}</p>
+              <p className="text-xs text-purple-600">Everything is read-only now (money can still be settled). Your thank-you note is ready.</p>
+            </div>
+            <button onClick={() => navigate(`/events/${eventId}/summary`)} className="btn-festive text-xs px-3 py-2 ml-3 flex-shrink-0">
+              {t('viewSummary')} →
+            </button>
+          </div>
+        )}
+
+        {/* Pending approval banner */}
+        {event && !approvedMember && (
+          <div className="mx-4 mt-5 bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-center gap-3">
+            <Hourglass size={18} className="text-amber-500 flex-shrink-0" />
+            <div>
+              <p className="text-sm font-semibold text-amber-800">Waiting for approval</p>
+              <p className="text-xs text-amber-700">An admin has been notified. You can look around; you'll be able to take tasks once approved.</p>
+            </div>
+          </div>
+        )}
+
+        {/* For you strip */}
+        {approvedMember && (
+          <div className="mt-5">
+            <h2 className="px-4 text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">✨ For you</h2>
+            <div className="flex gap-3 overflow-x-auto no-scrollbar px-4 pb-1">
+              {forYou.map((c) => (
+                <button key={c.key} onClick={c.onClick}
+                  className={`flex-shrink-0 w-44 text-left rounded-2xl p-3 text-white bg-gradient-to-br ${c.tone} shadow-md hover:brightness-110 transition`}>
+                  <div className="text-2xl leading-none">{c.emoji}</div>
+                  <div className="font-bold mt-1.5">{c.title}</div>
+                  <div className="text-[11px] text-white/85 line-clamp-1">{c.sub}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Scope segmented control */}
+        <div className="px-4 mt-5">
+          <div className="inline-flex bg-white rounded-full p-1 shadow-sm border border-orange-100 w-full sm:w-auto">
+            {([
+              { k: 'all', label: 'Everything', n: filteredTasks.length },
+              { k: 'mine', label: "I'm on", n: filteredTasks.filter((tk) => tk.claimedBy?.includes(myUserId)).length },
+              { k: 'posted', label: 'I posted', n: filteredTasks.filter((tk) => tk.createdBy === myUserId).length },
+            ] as const).map((o) => (
+              <button key={o.k} onClick={() => setScope(o.k)}
+                className={`flex-1 sm:flex-none px-4 py-1.5 rounded-full text-sm font-semibold transition ${scope === o.k ? 'bg-gradient-to-r from-orange-500 to-pink-600 text-white shadow' : 'text-gray-600 hover:text-gray-900'}`}>
+                {o.label} <span className={`ml-0.5 text-xs ${scope === o.k ? 'text-white/80' : 'text-gray-400'}`}>{o.n}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Search + fine-grained filters */}
+        <div className="mt-2">
+          <TaskFilters value={filters} onChange={setFilters} open={showFilters} onToggle={() => setShowFilters((v) => !v)}
+            resultCount={scoped.length} />
+        </div>
+
+        {/* The board: all three lists side by side (stacked on phones) */}
+        <div className="px-4 py-4 grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
+          {columns.map((col) => {
+            const showAll = expanded[col.key];
+            const list = showAll ? col.tasks : col.tasks.slice(0, COLLAPSED);
+            return (
+              <section key={col.key} className={`rounded-2xl border p-3 ${col.tint}`}>
+                <h3 className="flex items-center gap-2 font-bold text-gray-800 mb-2 px-1">
+                  <span className="text-lg">{col.emoji}</span> {col.title}
+                  <span className="ml-auto text-xs font-semibold bg-white rounded-full px-2 py-0.5 text-gray-600 shadow-sm">{col.tasks.length}</span>
+                </h3>
+                <div className="space-y-2.5">
+                  {list.length === 0 && (
+                    <p className="text-sm text-gray-400 text-center py-6">
+                      {col.key === 'needs' ? 'All spots filled 🎊' : t('noTasks')}
+                    </p>
+                  )}
+                  {list.map((task) => (
+                    <TaskCard
+                      key={task.taskId}
+                      task={task}
+                      currentUserId={myUserId}
+                      memberMap={memberMap}
+                      onUpdate={refetchTasks}
+                      onClick={() => navigate(`/tasks/${task.taskId}`)}
+                      displayTitle={displayField(task, 'title')}
+                      readOnly={ended || !approvedMember}
+                      badge={task.createdBy === myUserId && task.status === 'done' ? 'Review' : undefined}
+                    />
+                  ))}
+                </div>
+                {col.tasks.length > COLLAPSED && (
+                  <button onClick={() => setExpanded((e) => ({ ...e, [col.key]: !showAll }))}
+                    className="w-full mt-2 text-sm font-semibold text-indigo-600 flex items-center justify-center gap-1 py-1">
+                    {showAll ? <>Show less <ChevronUp size={14} /></> : <>Show all {col.tasks.length} <ChevronDown size={14} /></>}
+                  </button>
+                )}
+              </section>
+            );
+          })}
+        </div>
+        {scoped.length === 0 && activeFilterCount(filters) > 0 && (
+          <div className="text-center -mt-2 mb-4">
+            <button onClick={() => setFilters({ ...EMPTY_FILTERS, sort: filters.sort })} className="text-sm text-indigo-600 font-semibold">Clear filters</button>
+          </div>
+        )}
+      </div>
 
       {/* FAB */}
-      {approvedMember && event?.status !== 'ended' && (
+      {approvedMember && event && !ended && (
         <button
           onClick={() => setShowCreate(true)}
-          className="fixed bottom-24 right-4 bg-indigo-600 text-white rounded-full p-4 shadow-lg hover:bg-indigo-700 transition-colors z-20"
+          className="fixed bottom-24 right-4 btn-festive rounded-full p-4 shadow-xl z-20 flex items-center gap-2" title="Post a task"
         >
-          <Plus size={24} />
+          <Plus size={24} /><span className="hidden sm:inline pr-1">Post a task</span>
         </button>
       )}
 
@@ -353,9 +345,9 @@ export function EventScreen() {
             <p className="text-sm text-gray-600">
               This marks <strong>{event?.name}</strong> as ended. Every member gets a thank-you note written from their real record (tasks done, kudos), in their own language, and anyone with unsettled expenses gets a reminder.
             </p>
-            {needsPeopleTasks.length + claimedTasks.length > 0 && (
+            {total - doneCount > 0 && (
               <p className="text-xs bg-amber-50 text-amber-700 rounded-lg px-3 py-2">
-                {needsPeopleTasks.length + claimedTasks.length} task(s) are still open or in progress.
+                {total - doneCount} task(s) are still open or in progress.
               </p>
             )}
             <p className="text-xs text-gray-400">This cannot be undone. No new tasks can be posted afterwards.</p>
@@ -376,6 +368,20 @@ export function EventScreen() {
       )}
 
       <BottomNav eventId={eventId!} active="tasks" />
+    </div>
+  );
+}
+
+function ProgressRing({ pct }: { pct: number }) {
+  const r = 26, c = 2 * Math.PI * r;
+  return (
+    <div className="relative w-16 h-16 flex-shrink-0">
+      <svg viewBox="0 0 64 64" className="w-16 h-16 -rotate-90">
+        <circle cx="32" cy="32" r={r} stroke="rgba(255,255,255,.25)" strokeWidth="7" fill="none" />
+        <circle cx="32" cy="32" r={r} stroke="#fde047" strokeWidth="7" fill="none" strokeLinecap="round"
+          strokeDasharray={c} strokeDashoffset={c - (pct / 100) * c} style={{ transition: 'stroke-dashoffset .6s ease' }} />
+      </svg>
+      <span className="absolute inset-0 flex items-center justify-center text-sm font-extrabold">{pct}%</span>
     </div>
   );
 }

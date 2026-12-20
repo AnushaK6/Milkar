@@ -103,6 +103,14 @@ exports.handler = async (event) => {
     const eventId = params.eventId;
     if (!eventId) return err('eventId required');
 
+    // Ended events are read-only, except deleting the event and ending (no-op)
+    const isEndRoute = path === `/events/${eventId}/end`;
+    const isDeleteEvent = method === 'DELETE' && path === `/events/${eventId}`;
+    if (method !== 'GET' && !isEndRoute && !isDeleteEvent) {
+      const evStatus = await db.get(process.env.EVENTS_TABLE, { eventId });
+      if (evStatus.Item?.status === 'ended') return err("This event has ended — it's read-only now", 403);
+    }
+
     // GET /events/:eventId
     if (method === 'GET' && path === `/events/${eventId}`) {
       const ev = await db.get(process.env.EVENTS_TABLE, { eventId });
@@ -444,12 +452,27 @@ exports.handler = async (event) => {
         ExpressionAttributeValues: { ':eid': eventId },
       });
 
+      // Spec: phone is visible to admins and to people on the same task
+      const tasksRes = await db.query({
+        TableName: process.env.TASKS_TABLE,
+        IndexName: 'eventId-index',
+        KeyConditionExpression: 'eventId = :eid',
+        ExpressionAttributeValues: { ':eid': eventId },
+      }).catch(() => ({ Items: [] }));
+      const teammates = new Set();
+      for (const t of tasksRes.Items || []) {
+        const people = new Set([...(t.claimedBy || []), t.createdBy]);
+        if (people.has(userId)) people.forEach((p) => teammates.add(p));
+      }
+
       const enriched = await Promise.all(
         (members.Items || []).map(async (m) => {
           const u = await db.get(process.env.USERS_TABLE, { userId: m.userId });
           const user = u.Item || {};
-          const showPhone = [ROLES.CREATOR, ROLES.ADMIN].includes(myRole) ||
-            user.phoneVisibility === 'all';
+          const showPhone = m.userId === userId ||
+            [ROLES.CREATOR, ROLES.ADMIN].includes(myRole) ||
+            user.phoneVisibility === 'all' ||
+            (user.phoneVisibility !== 'none' && teammates.has(m.userId));
           return {
             userId: m.userId, name: user.name, email: user.email,
             phone: showPhone ? user.phone : undefined,

@@ -10,6 +10,7 @@ import type { Event, Expense, Member } from '../lib/types';
 import { BottomNav } from '../components/BottomNav';
 import { ExpenseCard } from '../components/ExpenseCard';
 import { expenseStage, expenseFlagged } from '../lib/expenses';
+import { PersonName, Avatar } from '../components/PersonSheet';
 
 interface PersonRow { userId: string; name: string; totalRequested: number; totalApproved: number; totalSpent: number; totalSettled: number; advance: number; owed: number; holding: number }
 interface Totals { requested: number; approved: number; spent: number; advanced: number; settled: number; pending: number }
@@ -78,14 +79,13 @@ export function MoneyScreen() {
   const totals = data?.totals;
   const budget = data?.budget ?? event?.budget ?? null;
   const owedTotal = (data?.summary || []).reduce((n, p) => n + (p.owed || 0), 0);
-  const holdingTotal = (data?.summary || []).reduce((n, p) => n + (p.holding || 0), 0);
   const budgetPct = budget && totals ? Math.min(100, (totals.approved / budget) * 100) : 0;
 
   return (
     <div className="min-h-screen bg-gray-50 pb-20">
-      <div className="bg-gradient-to-br from-emerald-600 to-teal-700 text-white px-4 pt-12 pb-5">
+      <div className="festive-header px-4 pt-12 pb-6" style={{ backgroundImage: "radial-gradient(circle at 12px 12px, rgba(255,255,255,.14) 2px, transparent 2.5px), radial-gradient(circle at 100% 0%, rgba(251,191,36,.5), transparent 45%), linear-gradient(120deg, #059669 0%, #0d9488 55%, #7c2d92 100%)" }}>
         <div className="flex items-center gap-3 mb-4">
-          <button onClick={() => navigate(`/events/${eventId}`)}><ArrowLeft size={20} /></button>
+          <button onClick={() => navigate(`/events/${eventId}`)} className="p-2 glass-chip"><ArrowLeft size={18} /></button>
           <h1 className="text-lg font-bold flex-1">{t('money')}</h1>
         </div>
         {totals && (
@@ -158,24 +158,21 @@ export function MoneyScreen() {
         </>)}
 
         {tab === 'people' && (<>
-          {isAdmin && (owedTotal > 0 || holdingTotal > 0) && (
-            <div className="grid grid-cols-2 gap-2">
-              <div className="rounded-xl bg-rose-50 text-rose-700 p-3"><p className="text-lg font-bold">{rupees(owedTotal)}</p><p className="text-xs">to pay back</p></div>
-              <div className="rounded-xl bg-amber-50 text-amber-800 p-3"><p className="text-lg font-bold">{rupees(holdingTotal)}</p><p className="text-xs">advance cash still out</p></div>
-            </div>
+          {isAdmin && owedTotal > 0 && (
+            <div className="rounded-xl bg-rose-50 text-rose-700 p-3"><p className="text-lg font-bold">{rupees(owedTotal)}</p><p className="text-xs">still to pay back to helpers</p></div>
           )}
           {(data?.summary || []).length === 0 && <div className="text-center py-12 text-gray-400 text-sm">No expenses yet</div>}
           {(data?.summary || []).map((p) => (
-            <div key={p.userId} className="bg-white rounded-2xl p-4 shadow-sm ring-1 ring-gray-100">
+            <div key={p.userId} className="card p-4">
               <div className="flex items-center gap-3 mb-3">
-                <div className="w-9 h-9 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-semibold">{(p.name || '?')[0]}</div>
-                <p className="font-medium flex-1">{p.userId === user?.userId ? 'You' : p.name}</p>
+                <Avatar userId={p.userId} name={p.name} size={36} ring={false} />
+                <span className="flex-1"><PersonName userId={p.userId} name={p.userId === user?.userId ? 'You' : p.name} eventId={eventId} className="font-medium" /></span>
                 {p.owed > 0 && <span className="text-sm font-semibold text-rose-600">owed {rupees(p.owed)}</span>}
                 {p.holding > 0 && <span className="text-sm font-semibold text-amber-700">holds {rupees(p.holding)}</span>}
                 {!p.owed && !p.holding && <span className="text-xs text-emerald-600 font-medium">✓ all square</span>}
               </div>
-              <div className="grid grid-cols-4 gap-1.5 text-center">
-                {[['Approved', p.totalApproved], ['Advance', p.advance], ['Spent', p.totalSpent], ['Settled', p.totalSettled]].map(([l, v]) => (
+              <div className="grid grid-cols-3 gap-1.5 text-center">
+                {[['Approved', p.totalApproved], ['Spent', p.totalSpent], ['Settled', p.totalSettled]].map(([l, v]) => (
                   <div key={l as string} className="bg-gray-50 rounded-lg py-1.5">
                     <p className="text-sm font-semibold tabular-nums">{rupees(v as number)}</p>
                     <p className="text-[10px] text-gray-500">{l}</p>

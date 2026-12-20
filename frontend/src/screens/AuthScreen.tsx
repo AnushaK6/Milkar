@@ -178,7 +178,7 @@ export function AuthScreen({ joinCode }: { joinCode?: string } = {}) {
             <div>
               <label className="text-xs text-gray-500 mb-1 block">Preferred language</label>
               <select className="input" value={language} onChange={(e) => setLanguage(e.target.value)}>
-                {LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
+                {LANGUAGES.map((l) => <option key={l.code} value={l.code} translate="no">{l.label}</option>)}
               </select>
             </div>
 

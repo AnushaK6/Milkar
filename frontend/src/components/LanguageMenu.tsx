@@ -50,7 +50,7 @@ export function LanguageMenu() {
             {LANGUAGES.map((l) => (
               <button key={l.code} onClick={() => choose(l.code)} disabled={!!saving}
                 className={`w-full flex items-center justify-between px-4 py-2 text-sm hover:bg-indigo-50 ${l.code === lang ? 'text-indigo-700 font-semibold' : ''}`}>
-                <span>{l.label}</span>
+                <span data-notranslate>{l.label}</span>
                 {saving === l.code ? <Loader2 size={14} className="animate-spin" /> : l.code === lang ? <Check size={14} /> : null}
               </button>
             ))}

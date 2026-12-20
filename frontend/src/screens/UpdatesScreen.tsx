@@ -1,3 +1,4 @@
+import { PersonName, Avatar } from '../components/PersonSheet';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Bell, Pin, Trash2, ArrowLeft, Pencil } from 'lucide-react';
@@ -50,14 +51,16 @@ export function UpdatesScreen() {
   });
 
   const isAdmin = event?.role === 'creator' || event?.role === 'admin';
+  // After the event ends, announcements stay readable but can't be changed
+  const ended = event?.status === 'ended';
   const eventNotifs = notifications.filter((n) => n.eventId === eventId);
   const unread = eventNotifs.filter((n) => !n.read).length;
 
   return (
     <div className="min-h-screen bg-gray-50 pb-20">
-      <div className="bg-indigo-600 text-white px-4 pt-12 pb-4">
+      <div className="festive-header px-4 pt-12 pb-4">
         <div className="flex items-center gap-3">
-          <button onClick={() => navigate(`/events/${eventId}`)}><ArrowLeft size={20} /></button>
+          <button onClick={() => navigate(`/events/${eventId}`)} className="p-2 glass-chip"><ArrowLeft size={18} /></button>
           <h1 className="text-lg font-bold flex-1">{t('updates')}</h1>
           <LanguageMenu />
         </div>
@@ -74,26 +77,31 @@ export function UpdatesScreen() {
         </div>
       </div>
 
-      <div className="px-4 py-4 space-y-3">
+      <div className="px-4 py-5 space-y-3 max-w-2xl mx-auto">
         {tab === 'announcements' && (<>
-          <div className="bg-white rounded-xl p-4 space-y-2">
+          {ended ? (
+            <p className="text-sm bg-purple-50 border border-purple-200 text-purple-800 rounded-xl px-3 py-2">🪔 The event has ended — announcements are kept for the record but can't be added or changed.</p>
+          ) : (
+          <div className="card p-4 space-y-2">
             <textarea className="input resize-none h-16" placeholder="Post an announcement..." value={newAnnouncement} onChange={(e) => setNewAnnouncement(e.target.value)} />
             <AttachmentPicker eventId={eventId} value={annAttachments} onChange={setAnnAttachments}
               onTranscript={(tx) => setNewAnnouncement((v) => (v ? `${v} ${tx}` : tx))} />
             <button onClick={() => (newAnnouncement.trim() || annAttachments.length) && announceMutation.mutate()}
               disabled={announceMutation.isPending || (!newAnnouncement.trim() && !annAttachments.length)} className="btn-primary w-full">{announceMutation.isPending ? '…' : t('post')}</button>
           </div>
+          )}
 
           {announcements.map((ann) => {
             const mine = ann.userId === user?.userId;
-            const canModerate = isAdmin || mine;
+            const canModerate = !ended && (isAdmin || mine);
             return (
-              <div key={ann.updateId} className={`bg-white rounded-xl p-4 ${ann.pinned ? 'border-l-4 border-indigo-500' : ''}`}>
+              <div key={ann.updateId} className={`card p-4 ${ann.pinned ? 'border-l-4 border-indigo-500' : ''}`}>
                 <div className="flex items-start justify-between">
                   <div className="flex-1">
                     <div className="flex items-center gap-2 mb-1">
                       {ann.pinned && <Pin size={12} className="text-indigo-500" />}
-                      <span className="text-sm font-medium text-gray-700">{ann.userName}</span>
+                      <Avatar userId={ann.userId} name={ann.userName} size={22} ring={false} />
+                      <PersonName userId={ann.userId} name={ann.userName} eventId={eventId} className="text-sm text-gray-700" />
                       <span className="text-xs text-gray-400">{formatDistanceToNow(new Date(ann.createdAt), { addSuffix: true })}</span>
                     </div>
                     {editingAnnId === ann.updateId ? (
