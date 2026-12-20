@@ -2,9 +2,9 @@ import { themeStyle } from '../lib/themes';
 import { PersonName, Avatar } from '../components/PersonSheet';
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { useQuery, useMutation } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { formatDistanceToNow } from 'date-fns';
-import { ArrowLeft, Phone, Shield, ShieldOff, UserMinus, MoreVertical, UserCheck, Share2, UserPlus, X, LogOut, Mail, Undo2, Info, UserX } from 'lucide-react';
+import { ArrowLeft, Phone, Shield, ShieldOff, UserMinus, MoreVertical, UserCheck, Share2, UserPlus, X, LogOut, Mail, Undo2, Info, UserX, Crown } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import type { Member, Event } from '../lib/types';
@@ -18,14 +18,17 @@ const ago = (d?: string) => { try { return d ? formatDistanceToNow(new Date(d), 
 //  · nobody can remove the creator
 //  · admins approve, decline and remove members, and can make members admins
 //  · only the creator can demote or remove an admin
-//  · anyone but the creator can leave
+//  · the owner (creator) can hand the event to another member at any time, and
+//    can leave once they've picked who takes over
 //  · removed / left people stay on record so their past work keeps a name
 export function PeopleScreen() {
   const { eventId } = useParams<{ eventId: string }>();
   const navigate = useNavigate();
   const { user } = useAuth();
   const [menuFor, setMenuFor] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<{ kind: 'remove' | 'leave'; member: Member } | null>(null);
+  const [confirm, setConfirm] = useState<{ kind: 'remove' | 'leave' | 'transfer'; member: Member } | null>(null);
+  const [successor, setSuccessor] = useState('');
+  const qc = useQueryClient();
   const [showInvite, setShowInvite] = useState(false);
 
   const { data: event } = useQuery({
@@ -57,8 +60,18 @@ export function PeopleScreen() {
   const promote = useMutation(act((uid) => api.post(`/events/${eventId}/members/${uid}/promote`), 'Now an admin'));
   const demote = useMutation(act((uid) => api.post(`/events/${eventId}/members/${uid}/demote`), 'Now a member'));
   const leave = useMutation({
-    mutationFn: () => api.delete(`/events/${eventId}/members/${me}`),
-    onSuccess: () => { toast('You left the event'); navigate('/'); },
+    mutationFn: () => api.delete(`/events/${eventId}/members/${me}${isCreator && successor ? `?transferTo=${encodeURIComponent(successor)}` : ''}`),
+    onSuccess: () => { toast(isCreator ? 'You left — the event has a new owner' : 'You left the event'); qc.invalidateQueries({ queryKey: ['events'] }); navigate('/'); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  const transfer = useMutation({
+    mutationFn: (uid: string) => api.post(`/events/${eventId}/members/${uid}/transfer`),
+    onSuccess: () => {
+      toast.success("Ownership handed over — you're an admin now");
+      setMenuFor(null); setConfirm(null); refetch();
+      qc.invalidateQueries({ queryKey: ['event', eventId] });
+      qc.invalidateQueries({ queryKey: ['events'] });
+    },
     onError: (e: Error) => toast.error(e.message),
   });
 
@@ -72,6 +85,10 @@ export function PeopleScreen() {
 
   const canRemove = (m: Member) => isAdmin && m.userId !== me && m.role !== 'creator' && (m.role === 'member' || isCreator);
   const hasMenu = (m: Member) => m.userId !== me && isAdmin && (canRemove(m) || m.role === 'member' || (isCreator && m.role === 'admin'));
+  // Who the owner could hand over to: admins first, then longest-serving
+  const candidates = approved.filter((m) => m.userId !== me)
+    .sort((a, b) => rank[a.role] - rank[b.role] || String(a.joinedAt || '').localeCompare(String(b.joinedAt || '')));
+  const openLeave = (m: Member) => { setSuccessor(candidates[0]?.userId || ''); setConfirm({ kind: 'leave', member: m }); };
 
   const roleBadge = { creator: 'bg-purple-100 text-purple-700', admin: 'bg-blue-100 text-blue-700', member: 'bg-gray-100 text-gray-500' };
 
@@ -130,8 +147,8 @@ export function PeopleScreen() {
                 {m.phone && m.userId !== me && (
                   <a href={`tel:${m.phone}`} className="p-2 bg-green-100 rounded-full" title={`Call ${m.name}`}><Phone size={14} className="text-green-600" /></a>
                 )}
-                {m.userId === me && m.role !== 'creator' && !ended && (
-                  <button onClick={() => setConfirm({ kind: 'leave', member: m })} className="text-xs text-gray-500 hover:text-red-600 flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-red-50">
+                {m.userId === me && !ended && (m.role !== 'creator' || candidates.length > 0) && (
+                  <button onClick={() => openLeave(m)} className="text-xs text-gray-500 hover:text-red-600 flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-red-50">
                     <LogOut size={13} /> Leave
                   </button>
                 )}
@@ -146,6 +163,9 @@ export function PeopleScreen() {
                         <div className="absolute right-0 top-10 bg-white border border-gray-200 rounded-xl shadow-lg z-20 w-52 py-1 animate-fade-up">
                           {m.role === 'member' && (
                             <button onClick={() => promote.mutate(m.userId)} className="w-full text-left px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"><Shield size={14} /> Make admin</button>
+                          )}
+                          {isCreator && (
+                            <button onClick={() => { setMenuFor(null); setConfirm({ kind: 'transfer', member: m }); }} className="w-full text-left px-4 py-2.5 text-sm text-purple-700 hover:bg-purple-50 flex items-center gap-2"><Crown size={14} /> Make owner</button>
                           )}
                           {isCreator && m.role === 'admin' && (
                             <button onClick={() => demote.mutate(m.userId)} className="w-full text-left px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"><ShieldOff size={14} /> Make member</button>
@@ -243,10 +263,32 @@ export function PeopleScreen() {
                   <button onClick={() => remove.mutate(confirm.member.userId)} disabled={remove.isPending} className="flex-1 bg-red-600 text-white rounded-xl py-2.5 font-semibold">Remove</button>
                 </div>
               </>
+            ) : confirm.kind === 'transfer' ? (
+              <>
+                <h2 className="text-lg font-bold flex items-center gap-2"><Crown size={18} className="text-purple-600" /> Make {confirm.member.name} the owner?</h2>
+                <ul className="text-sm text-gray-600 space-y-1.5 list-disc pl-5">
+                  <li>They can end the event, edit it, and manage admins.</li>
+                  <li>You stay on as an admin.</li>
+                  <li>They and the other admins are notified.</li>
+                </ul>
+                <div className="flex gap-2">
+                  <button onClick={() => setConfirm(null)} className="btn-ghost flex-1">Cancel</button>
+                  <button onClick={() => transfer.mutate(confirm.member.userId)} disabled={transfer.isPending} className="flex-1 btn-primary">Hand over</button>
+                </div>
+              </>
             ) : (
               <>
                 <h2 className="text-lg font-bold">Leave {event?.name}?</h2>
                 <p className="text-sm text-gray-600">Your past work stays on record. Spots you'd taken on unfinished tasks open up, and the organisers are told. You can ask to rejoin later with the invite link.</p>
+                {isCreator && (
+                  <label className="block">
+                    <span className="text-sm font-semibold text-gray-800 flex items-center gap-1.5"><Crown size={14} className="text-purple-600" /> You own this event — who takes over?</span>
+                    <select className="input mt-1.5" value={successor} onChange={(e) => setSuccessor(e.target.value)}>
+                      {candidates.map((c) => <option key={c.userId} value={c.userId}>{c.name || 'Member'}{c.role === 'admin' ? ' (admin)' : ''}</option>)}
+                    </select>
+                    <span className="text-xs text-gray-500 mt-1 block">They become the owner and are notified straight away.</span>
+                  </label>
+                )}
                 <div className="flex gap-2">
                   <button onClick={() => setConfirm(null)} className="btn-ghost flex-1">Stay</button>
                   <button onClick={() => leave.mutate()} disabled={leave.isPending} className="flex-1 bg-red-600 text-white rounded-xl py-2.5 font-semibold">Leave event</button>

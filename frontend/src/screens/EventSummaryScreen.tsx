@@ -147,7 +147,7 @@ export function EventSummaryScreen() {
                     <p className="font-semibold">Thank you, {p.userName}!</p>
                     <p className="text-xs text-gray-500">Your thank-you note</p>
                   </div>
-                  <ListenButton tone="light" text={p.thankYouNote} />
+                  <ListenButton tone="light" prefetch text={p.thankYouNote} fallbackText={p.thankYouNoteOriginal} />
                 </div>
                 <p className="text-gray-700 leading-relaxed">{p.thankYouNote}</p>
                 {p.thankYouNoteOriginal && <p className="text-xs text-gray-400 mt-3 border-l-2 border-gray-200 pl-2">{p.thankYouNoteOriginal}</p>}

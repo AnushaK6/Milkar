@@ -190,7 +190,7 @@ exports.handler = async (event) => {
       if (receiptKey) {
         receiptEtag = await receiptFingerprint(receiptKey);
         if (receiptEtag) {
-          const existing = await db.scan({
+          const existing = await db.scanAll({
             TableName: process.env.EXPENSES_TABLE,
             FilterExpression: 'receiptEtag = :r AND expenseId <> :eid',
             ExpressionAttributeValues: { ':r': receiptEtag, ':eid': expenseId },
@@ -308,7 +308,7 @@ async function handleEventExpenses(eid, userId) {
   const isAdmin = ['creator', 'admin'].includes(m.Item.role);
 
   const [result, ev] = await Promise.all([
-    db.scan({ TableName: process.env.EXPENSES_TABLE, FilterExpression: 'eventId = :eid', ExpressionAttributeValues: { ':eid': eid } }),
+    db.scanAll({ TableName: process.env.EXPENSES_TABLE, FilterExpression: 'eventId = :eid', ExpressionAttributeValues: { ':eid': eid } }),
     db.get(process.env.EVENTS_TABLE, { eventId: eid }),
   ]);
   const all = result.Items || [];

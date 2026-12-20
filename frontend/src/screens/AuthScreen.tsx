@@ -59,11 +59,12 @@ export function AuthScreen({ joinCode }: { joinCode?: string } = {}) {
         username: email,
         password,
         options: {
+          // Phone is optional: leave the attribute out entirely when it's blank
+          // (Amplify would otherwise send an empty phone_number, which Cognito rejects)
           userAttributes: {
             email, name,
-            phone_number: toE164(phone),
+            ...(phone.trim() ? { phone_number: toE164(phone), 'custom:phone_visibility': phoneVisibility } : {}),
             'custom:preferred_language': language,
-            'custom:phone_visibility': phoneVisibility,
           },
         },
       });

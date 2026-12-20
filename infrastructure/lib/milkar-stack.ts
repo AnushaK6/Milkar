@@ -170,6 +170,23 @@ export class MilkarStack extends cdk.Stack {
       partitionKey: { name: 'targetId', type: dynamodb.AttributeType.STRING },
       projectionType: dynamodb.ProjectionType.ALL,
     });
+    // A person's notifications, newest first (replaces a full-table scan).
+    // DynamoDB adds one GSI per deploy; the eventId index follows next deploy.
+    updatesTable.addGlobalSecondaryIndex({
+      indexName: 'userId-createdAt-index',
+      partitionKey: { name: 'userId', type: dynamodb.AttributeType.STRING },
+      sortKey: { name: 'createdAt', type: dynamodb.AttributeType.STRING },
+      projectionType: dynamodb.ProjectionType.ALL,
+    });
+    if (this.node.tryGetContext('eventIndex') !== 'off') {
+      // An event's announcements, newest first
+      updatesTable.addGlobalSecondaryIndex({
+        indexName: 'eventId-createdAt-index',
+        partitionKey: { name: 'eventId', type: dynamodb.AttributeType.STRING },
+        sortKey: { name: 'createdAt', type: dynamodb.AttributeType.STRING },
+        projectionType: dynamodb.ProjectionType.ALL,
+      });
+    }
 
     const translationsTable = new dynamodb.Table(this, 'TranslationsTable', {
       tableName: 'milkar-translations',
@@ -273,6 +290,12 @@ export class MilkarStack extends cdk.Stack {
       actions: ['states:StartExecution', 'states:StopExecution'],
       resources: ['*'],
     }));
+    // Reads hand untranslated strings to milkar-translations with an async
+    // invoke (literal ARN: referencing the function would be circular)
+    lambdaRole.addToPolicy(new iam.PolicyStatement({
+      actions: ['lambda:InvokeFunction'],
+      resources: [`arn:aws:lambda:${this.region}:${this.account}:function:milkar-translations`],
+    }));
     lambdaRole.addToPolicy(new iam.PolicyStatement({
       actions: ['cognito-idp:AdminGetUser', 'cognito-idp:AdminUpdateUserAttributes', 'cognito-idp:AdminDeleteUser',
         // pre-sign-up trigger: link a Google sign-in to an existing account with the same email
@@ -313,7 +336,10 @@ export class MilkarStack extends cdk.Stack {
       role: lambdaRole,
       environment: commonEnv,
       timeout: cdk.Duration.seconds(30),
-      memorySize: 256,
+      // Lambda CPU scales with memory: 1 GB roughly halves cold starts and
+      // translation-heavy responses vs 256 MB, and stays well inside the free
+      // tier's 400,000 GB-seconds a month.
+      memorySize: 1024,
     };
 
     // ─── Step Functions state machine ───────────────────────────────────
@@ -396,10 +422,56 @@ export class MilkarStack extends cdk.Stack {
       timeout: cdk.Duration.days(7),
     });
 
+    // ─── Event wrap-up workflow (Step Functions) ─────────────────────────
+    // Ending an event: list the members → write each one's thank-you note in
+    // parallel (Map, 5 at a time, each retried on its own) → money reminders.
+    // The events Lambda starts it and returns at once; if it can't, it does
+    // the same work inline (backend/layers/shared/nodejs/wrapup.js).
+    const wrapupFn = new lambda.Function(this, 'WrapupFn', {
+      functionName: 'milkar-wrapup',
+      handler: 'index.handler',
+      code: lambda.Code.fromAsset(path.join(PKG_ROOT, 'backend/functions/wrapup')),
+      ...lambdaDefaults,
+      timeout: cdk.Duration.seconds(60),
+    });
+    const wrapPrepare = new sfnTasks.LambdaInvoke(this, 'WrapUpListMembers', {
+      lambdaFunction: wrapupFn,
+      payload: sfn.TaskInput.fromObject({ action: 'prepare', 'eventId.$': '$.eventId' }),
+      payloadResponseOnly: true,
+    });
+    const wrapMember = new sfnTasks.LambdaInvoke(this, 'WrapUpWriteNote', {
+      lambdaFunction: wrapupFn,
+      payload: sfn.TaskInput.fromObject({ action: 'member', 'eventId.$': '$.eventId', 'userId.$': '$.userId' }),
+      payloadResponseOnly: true,
+    });
+    wrapMember.addRetry({ errors: ['States.ALL'], maxAttempts: 3, interval: cdk.Duration.seconds(2), backoffRate: 2 });
+    // One member's note failing must not stop everyone else's
+    wrapMember.addCatch(new sfn.Pass(this, 'WrapUpNoteSkipped'), { resultPath: '$.error' });
+    const wrapEach = new sfn.Map(this, 'WrapUpEachMember', {
+      itemsPath: '$.memberIds',
+      maxConcurrency: 5,
+      itemSelector: { 'eventId.$': '$.eventId', 'userId.$': '$$.Map.Item.Value' },
+      resultPath: sfn.JsonPath.DISCARD,
+    });
+    wrapEach.itemProcessor(wrapMember);
+    const wrapSettle = new sfnTasks.LambdaInvoke(this, 'WrapUpMoneyReminders', {
+      lambdaFunction: wrapupFn,
+      payload: sfn.TaskInput.fromObject({ action: 'settle', 'eventId.$': '$.eventId' }),
+      payloadResponseOnly: true,
+    });
+    wrapSettle.addRetry({ errors: ['States.ALL'], maxAttempts: 2 });
+    const wrapupMachine = new sfn.StateMachine(this, 'EventWrapUp', {
+      stateMachineName: 'milkar-event-wrapup',
+      definitionBody: sfn.DefinitionBody.fromChainable(
+        wrapPrepare.next(wrapEach).next(wrapSettle).next(new sfn.Succeed(this, 'WrapUpDone'))),
+      timeout: cdk.Duration.minutes(30),
+    });
+
     // Add STATE_MACHINE_ARN to all Lambda env after it's created
     const envWithSfn = {
       ...commonEnv,
       STATE_MACHINE_ARN: stateMachine.stateMachineArn,
+      WRAPUP_STATE_MACHINE_ARN: wrapupMachine.stateMachineArn,
     };
 
     // ─── Lambda functions ────────────────────────────────────────────────
@@ -573,6 +645,7 @@ export class MilkarStack extends cdk.Stack {
     addRoute(apigwv2.HttpMethod.POST,   '/events/{eventId}/members/{userId}/approve',      eventsFn);
     addRoute(apigwv2.HttpMethod.DELETE, '/events/{eventId}/members/{userId}',              eventsFn);
     addRoute(apigwv2.HttpMethod.POST,   '/events/{eventId}/members/{userId}/promote',      eventsFn);
+    addRoute(apigwv2.HttpMethod.POST,   '/events/{eventId}/members/{userId}/transfer',     eventsFn);
     addRoute(apigwv2.HttpMethod.POST,   '/events/{eventId}/members/{userId}/demote',       eventsFn);
 
     // Tasks
@@ -613,6 +686,7 @@ export class MilkarStack extends cdk.Stack {
     // Notifications & announcements
     addRoute(apigwv2.HttpMethod.GET,    '/notifications',             notificationsFn);
     addRoute(apigwv2.HttpMethod.POST,   '/notifications/{updateId}/read', notificationsFn);
+    addRoute(apigwv2.HttpMethod.POST,   '/notifications/read',        notificationsFn);
     addRoute(apigwv2.HttpMethod.PUT,    '/notifications/preferences', notificationsFn);
     addRoute(apigwv2.HttpMethod.POST,   '/events/{eventId}/announcements',              notificationsFn);
     addRoute(apigwv2.HttpMethod.GET,    '/events/{eventId}/announcements',              notificationsFn);

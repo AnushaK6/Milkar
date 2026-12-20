@@ -70,7 +70,7 @@ export function EventScreen() {
     refetchInterval: 15000,
   });
 
-  const { data: members = [] } = useQuery({
+  const { data: members = [], isLoading: membersLoading } = useQuery({
     queryKey: ['members', eventId],
     queryFn: () => api.get<Member[]>(`/events/${eventId}/members`),
   });
@@ -82,6 +82,10 @@ export function EventScreen() {
   });
   const unreadList = notifications.filter((n) => !n.read && (!n.eventId || n.eventId === eventId));
   const unreadHere = unreadList.length;
+
+  // Until the first task list arrives, show placeholders rather than "0 of 0"
+  const loadingTasks = tasksLoading && tasks.length === 0;
+  const Dots = () => <span className="inline-block w-5 h-3 align-middle rounded skeleton opacity-60" />;
 
   const now = useNow();
   const myUserId = user?.userId || '';
@@ -134,7 +138,7 @@ export function EventScreen() {
   const forYou = [
     unreadHere > 0 && { key: 'notifs', emoji: '🔔', title: `${unreadHere} new update${unreadHere > 1 ? 's' : ''}`, sub: unreadList[0]?.message || unreadList[0]?.text || 'Tap to see', tone: 'from-violet-600 to-indigo-600', onClick: () => setShowNotifications(true) },
     myNeedsFixing.length > 0 && { key: 'fix', emoji: '🛠️', title: `${myNeedsFixing.length} to fix`, sub: 'Sent back by the poster', tone: 'from-rose-500 to-orange-500', onClick: () => navigate(`/tasks/${myNeedsFixing[0].taskId}`) },
-    { key: 'mine', emoji: '🙋', title: `${myActive.length} I'm on`, sub: myActive[0] ? displayField(myActive[0], 'title') : 'Pick something below', tone: 'from-pink-500 to-fuchsia-600', onClick: () => setScope('mine') },
+    { key: 'mine', emoji: '🙋', title: loadingTasks ? "I'm on…" : `${myActive.length} I'm on`, sub: loadingTasks ? 'Loading your tasks' : myActive[0] ? displayField(myActive[0], 'title') : 'Pick something below', tone: 'from-pink-500 to-fuchsia-600', onClick: () => setScope('mine') },
     reviewsForMe.length > 0 && { key: 'review', emoji: '✅', title: `${reviewsForMe.length} to review`, sub: 'Marked done on tasks you posted', tone: 'from-amber-400 to-orange-500', onClick: () => reviewsForMe.length === 1 ? navigate(`/tasks/${reviewsForMe[0].taskId}`) : setScope('posted') },
     pendingMembers > 0 && { key: 'members', emoji: '👋', title: `${pendingMembers} waiting to join`, sub: 'Approve new members', tone: 'from-sky-500 to-indigo-500', onClick: () => navigate(`/events/${eventId}/people`) },
     moneyToApprove > 0 && { key: 'money', emoji: '💰', title: `${moneyToApprove} money request${moneyToApprove > 1 ? 's' : ''}`, sub: 'Need your approval', tone: 'from-emerald-500 to-teal-500', onClick: () => navigate(`/events/${eventId}/money`) },
@@ -155,7 +159,7 @@ export function EventScreen() {
           <div className="flex items-center gap-2 mb-3">
             <button onClick={() => navigate('/')} className="p-2 glass-chip" title="All events"><ArrowLeft size={18} /></button>
             <div className="flex-1 min-w-0">
-              <h1 className="text-xl font-extrabold truncate">{event?.name}</h1>
+              {event ? <h1 className="text-xl font-extrabold truncate">{event.name}</h1> : <div className="h-6 w-44 rounded-lg skeleton opacity-40" />}
               <p className="text-white/80 text-xs truncate">{dateRange} {event?.place && `· ${event.place}`}</p>
             </div>
             <button onClick={() => setShowNotifications(true)} className="relative p-2 glass-chip">
@@ -174,11 +178,13 @@ export function EventScreen() {
           <div className="flex items-center gap-4">
             <ProgressRing pct={pct} />
             <div className="flex-1 min-w-0">
-              <p className="text-sm font-semibold">{doneCount} of {total} tasks done</p>
+              {loadingTasks
+                ? <div className="h-4 w-36 rounded skeleton opacity-40" />
+                : <p className="text-sm font-semibold">{doneCount} of {total} tasks done</p>}
               <div className="flex gap-1.5 flex-wrap mt-1.5">
-                <span className="text-xs bg-white/20 px-2 py-0.5 rounded-full">🙌 {openSpots} spots open</span>
+                {!loadingTasks && <span className="text-xs bg-white/20 px-2 py-0.5 rounded-full">🙌 {openSpots} spots open</span>}
                 {lateCount > 0 && <span className="text-xs bg-rose-500/80 px-2 py-0.5 rounded-full">⚠ {lateCount} late</span>}
-                <span className="text-xs bg-white/20 px-2 py-0.5 rounded-full">👥 {members.filter((m) => m.status === 'approved').length}</span>
+                <span className="text-xs bg-white/20 px-2 py-0.5 rounded-full">👥 {membersLoading && !members.length ? '…' : members.filter((m) => m.status === 'approved').length}</span>
                 {event?.role && <span className="text-xs bg-white/20 px-2 py-0.5 rounded-full capitalize">{event.role}</span>}
               </div>
             </div>
@@ -250,7 +256,7 @@ export function EventScreen() {
             ] as const).map((o) => (
               <button key={o.k} onClick={() => setScope(o.k)}
                 className={`flex-1 sm:flex-none px-4 py-1.5 rounded-full text-sm font-semibold transition ${scope === o.k ? 'bg-gradient-to-r from-indigo-600 to-pink-500 text-white shadow' : 'text-gray-600 hover:text-gray-900'}`}>
-                {o.label} <span className={`ml-0.5 text-xs ${scope === o.k ? 'text-white/80' : 'text-gray-400'}`}>{o.n}</span>
+                {o.label} {!loadingTasks && <span className={`ml-0.5 text-xs ${scope === o.k ? 'text-white/80' : 'text-gray-400'}`}>{o.n}</span>}
               </button>
             ))}
           </div>
@@ -271,11 +277,11 @@ export function EventScreen() {
               <section key={col.key} className={`rounded-2xl border p-3 ${col.tint}`}>
                 <h3 className="flex items-center gap-2 font-bold text-gray-800 mb-2 px-1">
                   <span className="text-lg">{col.emoji}</span> {col.title}
-                  <span className="ml-auto text-xs font-semibold bg-white rounded-full px-2 py-0.5 text-gray-600 shadow-sm">{col.tasks.length}</span>
+                  <span className="ml-auto text-xs font-semibold bg-white rounded-full px-2 py-0.5 text-gray-600 shadow-sm">{loadingTasks ? <Dots /> : col.tasks.length}</span>
                 </h3>
                 <div className="space-y-2.5">
-                  {tasksLoading && [0, 1].map((i) => <div key={i} className="h-28 rounded-2xl skeleton" />)}
-                  {!tasksLoading && list.length === 0 && (
+                  {loadingTasks && [0, 1].map((i) => <div key={i} className="h-28 rounded-2xl skeleton" />)}
+                  {!loadingTasks && list.length === 0 && (
                     <p className="text-sm text-gray-400 text-center py-6">
                       {col.key === 'needs' ? 'All spots filled 🎊' : t('noTasks')}
                     </p>

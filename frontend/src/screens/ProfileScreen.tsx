@@ -112,7 +112,7 @@ export function ProfileScreen() {
         {/* Danger zone */}
         <section className="card p-5 border-red-100">
           <h3 className="section-title !text-red-500">Delete account</h3>
-          <p className="text-xs text-gray-500 mt-1 mb-3">Your profile and sign-in are removed. Tasks and comments you made stay in their events, marked as from a deleted account.</p>
+          <p className="text-xs text-gray-500 mt-1 mb-3">Your profile and sign-in are removed. Tasks and comments you made stay in their events, marked as from a deleted account. Running events you own pass to their longest-serving admin (or member).</p>
           {!showDeleteConfirm ? (
             <button onClick={() => setShowDeleteConfirm(true)} className="w-full border border-red-200 text-red-600 rounded-xl py-2.5 text-sm font-semibold flex items-center justify-center gap-2 hover:bg-red-50">
               <Trash2 size={15} /> Delete my account

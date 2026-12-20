@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { formatDistanceToNow } from 'date-fns';
 import { ArrowLeft, CheckCheck, Zap, Inbox as InboxIcon, ChevronRight } from 'lucide-react';
 import { api } from '../lib/api';
-import { useNotifications } from '../lib/useNotifications';
+import { useNotifications, useSeenRef, useKeptUnread } from '../lib/useNotifications';
 import { iconFor, notifTarget, ACTION_TYPES } from '../lib/notifMeta';
 import { themeOf } from '../lib/themes';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -21,12 +21,14 @@ export function InboxScreen() {
   const navigate = useNavigate();
   const { pick } = useLanguage();
   const { relevant, unread, markRead, markAll } = useNotifications();
+  const seenRef = useSeenRef();
+  const kept = useKeptUnread(unread);
   const { data: events = [] } = useQuery({ queryKey: ['events'], queryFn: () => api.get<Event[]>('/events') });
   const evById = Object.fromEntries(events.map((e) => [e.eventId, e]));
   const actionable = relevant.filter((n) => ACTION_TYPES.has(n.type) && !n.read);
   const [filter, setFilter] = useState<Filter>(actionable.length ? 'action' : 'unread');
 
-  const list = filter === 'action' ? actionable : filter === 'unread' ? unread : relevant;
+  const list = filter === 'action' ? actionable : filter === 'unread' ? relevant.filter((n) => !n.read || kept.has(n.updateId)) : relevant;
   const groups = new Map<string, Notification[]>();
   for (const n of list) {
     const k = n.eventId || '_';
@@ -97,7 +99,7 @@ export function InboxScreen() {
                   const Icon = iconFor(n.type);
                   const act = ACTION_TYPES.has(n.type) && !n.read;
                   return (
-                    <button key={n.updateId} onClick={() => open(n)}
+                    <button key={n.updateId} ref={seenRef(n)} onClick={() => open(n)}
                       className={`w-full text-left px-4 py-3 flex items-start gap-3 hover:bg-gray-50 transition ${!n.read ? 'bg-indigo-50/40' : ''}`}>
                       <span className={`mt-0.5 w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 ${act ? 'bg-amber-400 text-amber-950' : !n.read ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-400'}`}><Icon size={15} /></span>
                       <span className="flex-1 min-w-0">

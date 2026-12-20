@@ -122,7 +122,7 @@ export function UpdatesScreen() {
                         {ann.text && (
                           <div className="flex items-start gap-2">
                             <p className="text-sm text-gray-800 whitespace-pre-line flex-1"><Translated original={ann.text} translated={ann.displayText} /></p>
-                            <ListenButton tone="light" iconOnly text={ann.displayText || ann.text} gender={ann.voiceGender} speakerId={ann.userId} />
+                            <ListenButton tone="light" iconOnly text={ann.displayText || ann.text} fallbackText={ann.displayText && ann.displayText !== ann.text ? ann.text : undefined} gender={ann.voiceGender} speakerId={ann.userId} />
                           </div>
                         )}
                         {(ann.attachments || []).length > 0 && (

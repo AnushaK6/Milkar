@@ -5,6 +5,17 @@ const { ok, err, getUserId, translateText, runBudgeted } = require('/opt/nodejs/
 // Same chain as content translation: cache → Amazon Translate → Bedrock →
 // MyMemory → original. Used for UI labels, which are cached per language.
 exports.handler = async (event) => {
+  // Async invoke from another Lambda (withDeferredTranslations): fill the
+  // translation cache for strings a fast read had to skip
+  if (Array.isArray(event?.warm)) {
+    let done = 0;
+    await runBudgeted(event.warm.map((i) => async () => {
+      await translateText(String(i.text || ''), i.targetLang, i.sourceLang || 'auto', i.hintLang);
+      done += 1;
+    }), { concurrency: 4, budgetMs: 25000 });
+    return { warmed: done, of: event.warm.length };
+  }
+
   const userId = getUserId(event);
   if (!userId) return err('Unauthorized', 401);
 

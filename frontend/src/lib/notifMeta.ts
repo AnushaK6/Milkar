@@ -1,7 +1,8 @@
-import { Bell, UserPlus, UserMinus, Mail, ClipboardCheck, Wallet, PartyPopper, AlarmClock } from 'lucide-react';
+import { Bell, UserPlus, UserMinus, Mail, ClipboardCheck, Wallet, PartyPopper, AlarmClock, Crown } from 'lucide-react';
 import type { Notification } from './types';
 
 export const iconFor = (type: string) => {
+  if (/OWNERSHIP/.test(type)) return Crown;
   if (/INVITE/.test(type)) return Mail;
   if (/JOIN|PROMOTED/.test(type)) return UserPlus;
   if (/REMOVED|LEFT/.test(type)) return UserMinus;
@@ -18,6 +19,9 @@ export const ACTION_TYPES = new Set([
   'HELP_REQUESTED', 'TASK_OVERDUE', 'TASK_ESCALATED', 'SETTLE_REMINDER', 'TASK_DEADLINE_REMINDER',
   'TASK_UNCLAIMED_REMINDER',
 ]);
+
+/** Decisions only you can make: these stay unread until you act, even once seen. */
+export const DECISION_TYPES = new Set(['EVENT_INVITE', 'JOIN_REQUEST', 'EXPENSE_REQUEST', 'TASK_DONE', 'NEEDS_FIXING']);
 
 /** Where tapping a notification should take you. */
 export const notifTarget = (n: Notification, eventId?: string): string | null => {

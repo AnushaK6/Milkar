@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { confetti } from '../lib/confetti';
@@ -32,7 +32,29 @@ export function HomeScreen() {
   const { data: events = [], isLoading, refetch } = useQuery({
     queryKey: ['events'],
     queryFn: () => api.get<Event[]>('/events'),
+    // A join request is waiting: check every few seconds so the card turns
+    // into the real event as soon as an organiser approves
+    refetchInterval: (q) => ((q.state.data || []).some((e) => e.memberStatus === 'pending') ? 6000 : 60000),
   });
+
+  // Tell the person the moment a pending request goes through
+  const pendingIds = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (isLoading) return;
+    const nowPending = new Set(events.filter((e) => e.memberStatus === 'pending').map((e) => e.eventId));
+    if (pendingIds.current) {
+      for (const id of pendingIds.current) {
+        const ev = events.find((e) => e.eventId === id);
+        if (ev && !nowPending.has(id) && (ev.memberStatus ?? 'approved') === 'approved') {
+          toast.success((tt) => (
+            <span className="flex items-center gap-2">You're in <b>{ev.name}</b>!
+              <button className="text-indigo-600 font-semibold" onClick={() => { toast.dismiss(tt.id); navigate(`/events/${id}`); }}>Open →</button>
+            </span>), { duration: 8000 });
+        }
+      }
+    }
+    pendingIds.current = nowPending;
+  }, [events, isLoading, navigate]);
 
   const invites = events.filter((e) => e.memberStatus === 'invited' && e.status === 'active');
   const visible = events.filter((e) => e.memberStatus !== 'invited');

@@ -1,5 +1,6 @@
 const { db, ok, err, getUserId, cleanText } = require('/opt/nodejs/utils');
 const { listEventTasks, listEventMembers, listEventExpenses, buildMemberSummary, buildEventStats, buildMoneyStats } = require('/opt/nodejs/summary');
+const { pickSuccessor, transferOwnership } = require('/opt/nodejs/ownership');
 const { CognitoIdentityProviderClient, AdminDeleteUserCommand } = require('@aws-sdk/client-cognito-identity-provider');
 
 const cognito = new CognitoIdentityProviderClient({ region: process.env.REGION });
@@ -69,15 +70,27 @@ exports.handler = async (event) => {
     const user = await db.get(process.env.USERS_TABLE, { userId });
     if (!user.Item) return err('User not found', 404);
 
-    // An active event can't lose its creator — end it first
+    // Running events they own pass to the longest-serving admin (else member).
+    // Only an event with nobody else in it blocks deletion — end it first.
     const mine = await db.query({
       TableName: process.env.MEMBERS_TABLE, IndexName: 'userId-index',
       KeyConditionExpression: 'userId = :u', ExpressionAttributeValues: { ':u': userId },
     }).catch(() => ({ Items: [] }));
+    const handovers = [];
     for (const m of mine.Items || []) {
       if (m.role !== 'creator' || m.status !== 'approved') continue;
       const ev = (await db.get(process.env.EVENTS_TABLE, { eventId: m.eventId })).Item;
-      if (ev && ev.status !== 'ended') return err(`You created "${ev.name}", which is still running. End it before deleting your account.`, 409);
+      if (!ev || ev.status === 'ended') continue;
+      const all = (await db.query({
+        TableName: process.env.MEMBERS_TABLE,
+        KeyConditionExpression: 'eventId = :e', ExpressionAttributeValues: { ':e': m.eventId },
+      })).Items || [];
+      const successor = pickSuccessor(all, userId);
+      if (!successor) return err(`You're the only member of "${ev.name}", which is still running. End or delete it before deleting your account.`, 409);
+      handovers.push({ eventId: m.eventId, event: ev, toId: successor.userId });
+    }
+    for (const h of handovers) {
+      await transferOwnership({ ...h, fromId: userId, fromName: user.Item.name, reason: 'deleted' });
     }
 
     // Delete from Cognito

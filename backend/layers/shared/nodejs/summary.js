@@ -26,7 +26,7 @@ const listEventMembers = async (eventId) => {
 };
 
 const listEventExpenses = async (eventId) => {
-  const res = await db.scan({
+  const res = await db.scanAll({
     TableName: process.env.EXPENSES_TABLE,
     FilterExpression: 'eventId = :eid',
     ExpressionAttributeValues: { ':eid': eventId },

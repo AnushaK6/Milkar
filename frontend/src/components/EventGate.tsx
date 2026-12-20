@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, CalendarDays, MapPin, Hourglass, Mail, Check, X, UserX } from 'lucide-react';
@@ -22,11 +22,30 @@ const fmt = (d?: string) => {
  */
 export function EventGate({ children }: { children: ReactNode }) {
   const { eventId } = useParams<{ eventId: string }>();
+  const qc = useQueryClient();
   const { data: event, error, isLoading } = useQuery({
     queryKey: ['event', eventId],
     queryFn: () => api.get<Event>(`/events/${eventId}`),
     retry: false,
+    // While a join request waits, keep checking (a light GET) so the person is
+    // let in the moment an organiser approves — no manual reload needed.
+    refetchInterval: (q) => (q.state.data?.memberStatus === 'pending' ? 5000 : false),
+    refetchIntervalInBackground: false,
   });
+
+  // pending → approved while this screen is open: celebrate and open the event
+  const wasPending = useRef(false);
+  useEffect(() => {
+    if (event?.memberStatus === 'pending') { wasPending.current = true; return; }
+    if (wasPending.current && event && !event.preview && (!event.memberStatus || event.memberStatus === 'approved')) {
+      wasPending.current = false;
+      toast.success(`You're in! Welcome to ${event.name}`, { duration: 5000 });
+      confetti({ count: 90, originY: 0.3 });
+      qc.invalidateQueries({ queryKey: ['events'] });
+      qc.invalidateQueries({ queryKey: ['tasks', eventId] });
+      qc.invalidateQueries({ queryKey: ['members', eventId] });
+    }
+  }, [event, eventId, qc]);
 
   if (isLoading) {
     return (
@@ -127,7 +146,7 @@ function OutsideView({ event }: { event: Event }) {
           <div className="card p-5 space-y-3 text-center">
             <Hourglass className="mx-auto text-amber-500" size={30} />
             <p className="font-semibold text-gray-900">Waiting for an organiser to approve you</p>
-            <p className="text-sm text-gray-500">Tasks, people and updates open up once you're approved. We'll notify you.</p>
+            <p className="text-sm text-gray-500">Tasks, people and updates open up once you're approved. Keep this page open — it opens by itself the moment you're let in.</p>
             <button onClick={() => withdraw.mutate()} disabled={withdraw.isPending} className="text-sm text-red-500 font-medium">Withdraw request</button>
           </div>
         )}

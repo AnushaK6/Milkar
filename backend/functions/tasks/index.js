@@ -1,5 +1,6 @@
 const { v4: uuidv4 } = require('uuid');
 const { db, ok, err, getUserId, storeNotification, getEventLanguages, translateForLanguages, translateText, detectLanguage, runBudgeted, cleanText, cleanAttachments, voiceGenderOf, rememberVoice, localizeAttachments } = require('/opt/nodejs/utils');
+const { withDeferredTranslations } = require('/opt/nodejs/utils');
 const { SFNClient, StartExecutionCommand } = require('@aws-sdk/client-sfn');
 
 const sfn = new SFNClient({ region: process.env.REGION });
@@ -126,7 +127,7 @@ const checkTaskFields = (f, { partial = false, existingDeadline } = {}) => {
   return null;
 };
 
-exports.handler = async (event) => {
+const handle = async (event) => {
   const userId = getUserId(event);
   if (!userId) return err('Unauthorized', 401);
 
@@ -555,3 +556,6 @@ exports.handler = async (event) => {
     return err('Internal server error', 500);
   }
 };
+
+// Reads answer quickly; strings not yet translated are filled in the background
+exports.handler = withDeferredTranslations(handle);

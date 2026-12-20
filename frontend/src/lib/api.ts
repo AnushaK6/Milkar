@@ -23,6 +23,11 @@ async function request<T>(
 
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || 'Request failed');
+  // The server answered before every string was translated; the rest is being
+  // translated in the background — ask the app to refetch in a moment.
+  if (res.headers.get('X-Translations-Pending')) {
+    window.dispatchEvent(new CustomEvent('milkar:translations-pending', { detail: path }));
+  }
   return data as T;
 }
 

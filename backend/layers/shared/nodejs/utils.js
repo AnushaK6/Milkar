@@ -41,6 +41,15 @@ const db = {
   delete: (TableName, Key) => ddb.send(new DeleteCommand({ TableName, Key })),
   query: (params) => ddb.send(new QueryCommand(params)),
   scan: (params) => ddb.send(new ScanCommand(params)),
+  // Every page of a scan (a single Scan call stops at 1 MB / its Limit)
+  scanAll: async (params) => {
+    const Items = []; let ExclusiveStartKey;
+    do {
+      const r = await ddb.send(new ScanCommand({ ...params, ExclusiveStartKey }));
+      Items.push(...(r.Items || [])); ExclusiveStartKey = r.LastEvaluatedKey;
+    } while (ExclusiveStartKey);
+    return { Items };
+  },
 };
 
 // ─── HTTP response helpers ────────────────────────────────────────────────
@@ -177,10 +186,26 @@ const translateText = async (text, targetLang, sourceLang = 'auto', hintLang) =>
     if (cached.Item?.translatedText) return cached.Item.translatedText;
   } catch (_) {}
 
+  // Past this request's translation budget: answer with the original now and
+  // let milkar-translations fill the cache in the background (see below)
+  if (softDeadline && Date.now() > softDeadline) {
+    deferred.push({ text, targetLang, sourceLang: source, hintLang });
+    return text;
+  }
+
   for (const [name, fn, isPermanent] of ENGINES) {
     if ((disabledUntil.get(name) || 0) > Date.now()) continue;
     try {
-      const out = (await fn(text, source, targetLang) || '').trim();
+      // Under a read's budget, a slow engine call is cut off at the deadline
+      // (+0.5 s) and finished by the background translator instead
+      let call = fn(text, source, targetLang);
+      if (softDeadline) {
+        const left = softDeadline + 500 - Date.now();
+        let t;
+        call = Promise.race([call, new Promise((_, rej) => { t = setTimeout(() => rej(DEFER), Math.max(0, left)); })])
+          .finally(() => clearTimeout(t));
+      }
+      const out = (await call || '').trim();
       if (!out) continue;
       if (out !== text) {
         await db.put(process.env.TRANSLATIONS_TABLE, {
@@ -191,12 +216,60 @@ const translateText = async (text, targetLang, sourceLang = 'auto', hintLang) =>
       }
       return out;
     } catch (e) {
+      if (e === DEFER) { deferred.push({ text, targetLang, sourceLang: source, hintLang }); return text; }
       if (isPermanent(e)) disabledUntil.set(name, name === 'mymemory' ? Date.now() + 30 * 60 * 1000 : FOREVER);
       console.warn(`translate[${name}] ${source}->${targetLang} failed:`, e.message || e.name);
     }
   }
   recentFailures.set(cacheKey, Date.now() + 10 * 60 * 1000);
   return text;
+};
+
+// ─── Fast reads, background translation ──────────────────────────────────────
+// Free-plan translation runs through a slow external fallback (Amazon Translate
+// is blocked by the plan's SCP), so a read can't wait for every new string.
+// withDeferredTranslations() gives a GET a short budget: cache hits are always
+// used, misses after the budget are handed to the milkar-translations Lambda
+// with an *asynchronous* invoke, which writes them into the DynamoDB cache.
+// The response carries X-Translations-Pending so the app refetches shortly.
+let softDeadline = 0;
+const deferred = [];
+const DEFER = new Error('deferred to background translation');
+let lambdaClient;
+const flushDeferredTranslations = async () => {
+  softDeadline = 0;
+  if (!deferred.length) return 0;
+  const items = deferred.splice(0, deferred.length);
+  const unique = [...new Map(items.map((i) => [`${i.targetLang}|${i.text}`, i])).values()].slice(0, 200);
+  try {
+    const { LambdaClient, InvokeCommand } = require('@aws-sdk/client-lambda');
+    lambdaClient = lambdaClient || new LambdaClient({ region });
+    await lambdaClient.send(new InvokeCommand({
+      FunctionName: process.env.TRANSLATIONS_FN || 'milkar-translations',
+      InvocationType: 'Event',
+      Payload: JSON.stringify({ warm: unique }),
+    }));
+  } catch (e) {
+    console.warn('background translation not started:', e.name, e.message);
+  }
+  return unique.length;
+};
+
+const withDeferredTranslations = (handler, { budgetMs = 2500, methods = ['GET'] } = {}) => async (event, ctx) => {
+  const method = event?.requestContext?.http?.method;
+  if (!methods.includes(method)) return handler(event, ctx);
+  softDeadline = Date.now() + budgetMs;
+  deferred.length = 0;
+  let res;
+  try {
+    res = await handler(event, ctx);
+  } finally {
+    const pending = await flushDeferredTranslations();
+    if (pending && res && res.headers) {
+      res.headers = { ...res.headers, 'X-Translations-Pending': String(pending), 'Access-Control-Expose-Headers': 'X-Translations-Pending' };
+    }
+  }
+  return res;
 };
 
 // ─── Translate an object's text fields into multiple languages ─────────────
@@ -411,7 +484,7 @@ const localizeAttachments = async (attachments, lang, hint) => {
 module.exports = {
   cleanAttachments, voiceGenderOf, rememberVoice, localizeAttachments,
   db, ok, err, getUserId,
-  translateText, translateForLanguages, detectLanguage, runBudgeted,
+  translateText, translateForLanguages, detectLanguage, runBudgeted, withDeferredTranslations,
   sendSNS, sendEmail, storeNotification, getEventLanguages, getUserLanguage,
   escapeHtml, emailLayout, validateEmail, cleanText, isIsoDate, APP_URL,
   ddb, translate, sns, ses,

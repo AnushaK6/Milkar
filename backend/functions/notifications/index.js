@@ -1,5 +1,6 @@
 const { v4: uuidv4 } = require('uuid');
 const { db, ok, err, getUserId, translateText, detectLanguage, getUserLanguage, runBudgeted, cleanAttachments, voiceGenderOf, rememberVoice, localizeAttachments } = require('/opt/nodejs/utils');
+const { withDeferredTranslations } = require('/opt/nodejs/utils');
 
 // Show each text in the viewer's language (cached per language by translateText).
 const localize = async (items, field, lang, outField, hintOf = () => undefined) => {
@@ -11,7 +12,7 @@ const localize = async (items, field, lang, outField, hintOf = () => undefined) 
   return out;
 };
 
-exports.handler = async (event) => {
+const handle = async (event) => {
   const userId = getUserId(event);
   if (!userId) return err('Unauthorized', 401);
 
@@ -21,29 +22,64 @@ exports.handler = async (event) => {
 
   // GET /notifications — user's in-app notifications
   if (method === 'GET' && path === '/notifications') {
-    const result = await db.query({
+    // Newest first straight from the userId+createdAt index; if the index
+    // isn't there (yet), fall back to a full scan so nothing goes missing.
+    let mine;
+    try {
+      mine = (await db.query({
+        TableName: process.env.UPDATES_TABLE,
+        IndexName: 'userId-createdAt-index',
+        KeyConditionExpression: 'userId = :uid',
+        ExpressionAttributeValues: { ':uid': userId },
+        ScanIndexForward: false,
+        Limit: 120,
+      })).Items || [];
+    } catch (e) {
+      console.warn('userId-createdAt-index unavailable, scanning', e.name);
+      mine = (await db.scanAll({
+        TableName: process.env.UPDATES_TABLE,
+        FilterExpression: 'userId = :uid',
+        ExpressionAttributeValues: { ':uid': userId },
+      })).Items;
+    }
+    // Legacy rows addressed by targetId
+    const legacy = await db.query({
       TableName: process.env.UPDATES_TABLE,
       IndexName: 'targetId-index',
       KeyConditionExpression: 'targetId = :uid',
       ExpressionAttributeValues: { ':uid': userId },
       ScanIndexForward: false,
       Limit: 50,
-    });
-    // Also query direct userId notifications
-    const direct = await db.scan({
-      TableName: process.env.UPDATES_TABLE,
-      FilterExpression: 'userId = :uid',
-      ExpressionAttributeValues: { ':uid': userId },
-      Limit: 100,
-    });
+    }).catch(() => ({ Items: [] }));
 
-    const all = [...(result.Items || []), ...(direct.Items || [])];
+    // Announcements also carry userId (their author) — they aren't notifications
+    const all = [...mine, ...(legacy.Items || [])].filter((n) => n.type !== 'ANNOUNCEMENT');
     const unique = [...new Map(all.map((n) => [n.updateId, n])).values()];
     unique.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 
     const lang = await getUserLanguage(userId);
     const latest = unique.slice(0, 50);
     return ok(await localize(latest, 'message', lang, 'displayMessage'));
+  }
+
+  // POST /notifications/read — { ids: [...] } mark several as read at once
+  // (sent by the app for notifications that have been on screen). Only the
+  // recipient's own notifications are touched.
+  if (method === 'POST' && path === '/notifications/read') {
+    const body = JSON.parse(event.body || '{}');
+    const ids = [...new Set((Array.isArray(body.ids) ? body.ids : []).map(String))].slice(0, 100);
+    let marked = 0;
+    await runBudgeted(ids.map((updateId) => async () => {
+      try {
+        await db.update(process.env.UPDATES_TABLE, { updateId },
+          'SET #read = :r', { ':r': true, ':u': userId }, { '#read': 'read' },
+          'attribute_exists(updateId) AND (userId = :u OR targetId = :u)');
+        marked += 1;
+      } catch (e) {
+        if (e.name !== 'ConditionalCheckFailedException') throw e;
+      }
+    }), { concurrency: 10, budgetMs: 8000 });
+    return ok({ marked });
   }
 
   // POST /notifications/:updateId/read
@@ -149,13 +185,27 @@ exports.handler = async (event) => {
       ExpressionAttributeValues: { ':eid': eventId },
     });
 
-    // Also scan for announcements by eventId
-    const scanned = await db.scan({
-      TableName: process.env.UPDATES_TABLE,
-      FilterExpression: 'eventId = :eid AND #type = :t',
-      ExpressionAttributeValues: { ':eid': eventId, ':t': 'ANNOUNCEMENT' },
-      ExpressionAttributeNames: { '#type': 'type' },
-    });
+    // Announcements by eventId: the eventId+createdAt index, else a full scan
+    let scanned;
+    try {
+      scanned = await db.query({
+        TableName: process.env.UPDATES_TABLE,
+        IndexName: 'eventId-createdAt-index',
+        KeyConditionExpression: 'eventId = :eid',
+        FilterExpression: '#type = :t',
+        ExpressionAttributeValues: { ':eid': eventId, ':t': 'ANNOUNCEMENT' },
+        ExpressionAttributeNames: { '#type': 'type' },
+        ScanIndexForward: false,
+      });
+    } catch (e) {
+      console.warn('eventId-createdAt-index unavailable, scanning', e.name);
+      scanned = await db.scanAll({
+        TableName: process.env.UPDATES_TABLE,
+        FilterExpression: 'eventId = :eid AND #type = :t',
+        ExpressionAttributeValues: { ':eid': eventId, ':t': 'ANNOUNCEMENT' },
+        ExpressionAttributeNames: { '#type': 'type' },
+      });
+    }
 
     const all = [...(result.Items || []), ...(scanned.Items || [])].filter(
       (a) => a.type === 'ANNOUNCEMENT'
@@ -233,3 +283,6 @@ exports.handler = async (event) => {
 
   return err('Not found', 404);
 };
+
+// Reads answer quickly; strings not yet translated are filled in the background
+exports.handler = withDeferredTranslations(handle);

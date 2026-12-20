@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { X, Bell, CheckCheck, Inbox } from 'lucide-react';
 import { iconFor, notifTarget } from '../lib/notifMeta';
-import { useNotifications } from '../lib/useNotifications';
+import { useNotifications, useSeenRef, useKeptUnread } from '../lib/useNotifications';
 import type { Notification } from '../lib/types';
 import { formatDistanceToNow } from 'date-fns';
 import { useNavigate } from 'react-router-dom';
@@ -18,7 +18,9 @@ export function NotificationList({ eventId, onNavigate, compact = false, limit }
   const navigate = useNavigate();
   const { pick } = useLanguage();
   const { relevant, unread, markRead, markAll } = useNotifications(eventId);
-  const visible = (showRead ? relevant : unread).slice(0, limit ?? 200);
+  const seenRef = useSeenRef();
+  const kept = useKeptUnread(unread);
+  const visible = (showRead ? relevant : relevant.filter((n) => !n.read || kept.has(n.updateId))).slice(0, limit ?? 200);
 
   const go = (n: Notification) => {
     if (!n.read) markRead.mutate(n.updateId);
@@ -43,7 +45,7 @@ export function NotificationList({ eventId, onNavigate, compact = false, limit }
         {visible.map((n) => {
           const Icon = iconFor(n.type);
           return (
-            <button key={n.updateId} onClick={() => go(n)}
+            <button key={n.updateId} ref={seenRef(n)} onClick={() => go(n)}
               className={`w-full text-left rounded-xl ${compact ? 'p-2.5' : 'p-3'} border flex items-start gap-2.5 transition hover:shadow-sm ${
                 !n.read ? 'border-indigo-200 bg-indigo-50' : 'border-gray-100 bg-white'}`}>
               <span className={`mt-0.5 w-7 h-7 rounded-full flex items-center justify-center flex-shrink-0 ${!n.read ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-400'}`}><Icon size={14} /></span>

@@ -15,7 +15,7 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 | ✅ | Email + password sign-up/login (Cognito) | `AuthScreen`, Amplify Auth |
 | ✅ | Google sign-in | Live (round 7). Wired end to end: Google IdP from `googleClientId` in `cdk.json` + secret `milkar/google-oauth` in Secrets Manager; pre-sign-up trigger links a Google login to an existing account with the same verified email; profile auto-created; the frontend retries once after the first account-linking sign-in. |
 | ✅ | Account-wide updates | `/inbox`: every notification across events, grouped by event, with a "Needs you" filter; Home shows the top items |
-| ✅ | Profile: name, phone, preferred language | `ProfileScreen`, `PUT /profile` |
+| ✅ | Profile: name, phone, preferred language | `ProfileScreen`, `PUT /profile`. Round 8: phone is truly optional at sign-up (the empty attribute is no longer sent to Cognito) |
 | ✅ | Phone visible to admins + people on the same task | `GET /events/{id}/members` shares it with organisers always; with people on a task together (poster ↔ helpers) unless set to organisers only; with everyone if chosen. Round 6: Call / WhatsApp / Email buttons for poster and helpers on the task screen |
 | ✅ | Sign-up says who can see the phone | Visibility picker on sign-up and profile |
 | ✅ | Invite while creating an event | Step 2 of Create event is the full invite panel: email invites, WhatsApp, share sheet, link and code |
@@ -23,9 +23,11 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 | ✅ | Email address checks | **Round 5:** SES email validation (`GetEmailAddressInsights`) rejects bad syntax and domains that take no mail, and warns on throwaway inboxes. Falls back to a DNS MX lookup, then a format check |
 | ✅ | Join by invite link or code → admin approves | `/join/:code`. The pending code survives sign-up. Admins notified |
 | ✅ | Outsiders can't see inside an event | **Round 5:** only `approved` members get tasks, people, money, announcements, media or the invite code (server 403). Pending/invited users see a public card (name, dates, place, description) with Accept/Decline or "waiting for approval" |
+| ✅ | Approval opens the event by itself | **Round 8:** the waiting screen checks every 5 s and the home list every 6 s while a request is pending. On approval they get a "You're in!" toast, and the event opens without a reload |
 | ✅ | Join requests handled inline | **Round 5:** "Asking to join" with Approve / Decline sits above the member list. Open invites are listed below it with Withdraw |
 | ✅ | Removal / leaving keeps history | **Round 5:** member rows become `removed` / `left` instead of being deleted, so tasks, comments and expenses keep their name. Open claims are released (poster told). Admins are notified; the removed person is too. Rejoining goes back through approval |
-| ✅ | Removal rules | **Round 5:** nobody can remove the creator; only the creator removes or demotes admins; admins remove members; anyone except the creator can leave |
+| ✅ | Removal rules | **Round 5:** nobody can remove the creator; only the creator removes or demotes admins; admins remove members; anyone can leave |
+| ✅ | Ownership transfer | **Round 8:** the owner can pick "Make owner" on any member (they stay on as admin), and can leave after choosing a successor (default: longest-serving admin, else member). Deleting an account passes running events to that default successor. Only a solo, still-running event blocks deletion. New owner and admins are notified |
 | ✅ | Roles per event in DynamoDB (Members table), not Cognito groups | |
 | ✅ | Someone can be in many events at once | Home lists every event |
 | ✅ | Creator/Admin/Member permissions table | Enforced server-side in events/tasks/notifications Lambdas |
@@ -33,6 +35,7 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 | ✅ | Pin announcements, end event | End event is **creator only** (round-1 decision); pin is admin |
 | 🟡 | Delete event (creator only) | `DELETE /events/{id}` exists, **but there's no button in the UI** |
 | ✅ | Delete my account | `ProfileScreen` → `DELETE /profile` |
+| ✅ | Notifications marked read once seen | **Round 8:** a notification counts as read after 1.2 s on screen (IntersectionObserver), sent in batches to `POST /notifications/read`. Decisions (invites, join requests, reviews, money approvals) stay unread until acted on |
 | ⬜ | OTP / phone sign-in (stretch) | |
 
 ## 2. Tasks
@@ -93,7 +96,7 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 | 🟡 | Translated once per language and cached | DynamoDB cache keyed by sha256. Engine chain: **Amazon Translate → Bedrock → MyMemory (free) → original**. Translate/Bedrock are blocked right now, so MyMemory carries the load, with daily limits |
 | ✅ | Deadlines and headcounts never translated (structured fields) | |
 | 🟡 | Voice notes transcribed then translated | Transcript comes from browser speech on record (Transcribe is blocked); it is translated per viewer, shown with the original, and can be played back in the viewer's language |
-| ✅ | Spoken playback ("Listen") | Polly reads tasks, comments, announcements, proof notes, translated voice-note transcripts and the thank-you note. **Voice matches the speaker**: pitch is measured in the browser when a voice note is recorded (male/female), remembered per user, and used to pick Arjun (male) or Kajal (female) for Hindi/Indian English, and male/female voices for French, German, Spanish and Arabic. Chinese has only a female voice. Tamil, Telugu, Bengali and other languages Polly can't speak use the phone's voice, gender-matched where possible. Audio is cached in S3 by text+voice |
+| ✅ | Spoken playback ("Listen") | Polly reads tasks, comments, announcements, proof notes, translated voice-note transcripts and the thank-you note. **Voice matches the speaker**: pitch is measured in the browser when a voice note is recorded (male/female), remembered per user, and used to pick Arjun (male) or Kajal (female) for Hindi/Indian English, and male/female voices for French, German, Spanish and Arabic. Chinese has only a female voice. Tamil, Telugu, Bengali and other languages Polly can't speak use the phone's voice, gender-matched where possible. Audio is cached in S3 by text+voice. **Round 8 fix:** the audio element is now started inside the tap (a silent clip), because browsers, iOS Safari especially, blocked the Polly file that arrived after the network wait. The thank-you note's audio is fetched in advance, and others are fetched on hover. If Polly can't speak the language and the phone has no voice for it, Polly reads the English original. An error shows if nothing can play |
 | 🟡 | More languages (stretch) | 8 languages selectable; quality depends on the fallback engine |
 | 🟡 | "Use an i18n library" | Custom key table + DOM auto-translator instead of i18next. Same result, no extra dependency |
 
@@ -156,6 +159,9 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 | ✅ | Amplify Hosting | **Not connected to GitHub**: deployed by zip upload. Connecting the repo would give auto-deploys |
 | ✅ | Cognito, API Gateway (JWT authoriser) + Lambda, DynamoDB tables | Extra table: Expenses |
 | ✅ | Step Functions lifecycle + scheduler | |
+| ✅ | Step Functions event wrap-up | `milkar-event-wrapup` (round 8): ending an event lists the members, writes each thank-you note in a Map state (5 at a time, retried per member, one failure doesn't stop the rest), then sends money reminders. The events Lambda does the same work inline if the workflow can't start |
+| ✅ | Fast reads with background translation | Reads give translation a 2.5 s budget; strings still untranslated are passed to `milkar-translations` by an asynchronous Lambda invoke, which fills the DynamoDB cache. The response carries `X-Translations-Pending` and the app refetches a few seconds later. Lambdas run at 1 GB, which speeds up cold starts |
+| ✅ | DynamoDB indexes instead of scans | `userId-createdAt-index` (notifications) and `eventId-createdAt-index` (announcements) on `milkar-updates`. Both fall back to a full, paginated scan if the index is missing |
 | 🟡 | EventBridge Scheduler for timers | Check that per-task schedules are created, not just the state machine waits |
 | 🟡 | SNS / SES notifications | SES works, but the account is still in the **SES sandbox** (only verified recipients, 200/day), and mail is sent from a verified `@gmail.com` address with no DKIM for SES. Gmail-hosted inboxes often put that in Spam. To fix: verify a domain identity with DKIM, send from it, and request production access |
 | 🟡 | Transcribe / Translate / Polly | Polly works. The other two are blocked on the Free plan, and fallbacks are in place |
@@ -171,5 +177,4 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 2. **Face-flag clear:** add an "OK to show" button for poster/admins that sets `photoFlagged=false`.
 3. **Delete event** button for the creator in event settings.
 4. **Summarise** button on long task descriptions, and an **Ask Milkar** chat sheet on the board. Both should work once Bedrock is unblocked; add a rule-based fallback for the chat (e.g. "what's late?", "what am I on?").
-5. **Google IdP** on the user pool.
-6. Ask AWS to lift the SCP / finish verification. Translate, Transcribe, Textract and Bedrock then switch on automatically, because every path is already in the code.
+5. Ask AWS to lift the SCP / finish verification. Translate, Transcribe, Textract and Bedrock then switch on automatically, because every path is already in the code.
