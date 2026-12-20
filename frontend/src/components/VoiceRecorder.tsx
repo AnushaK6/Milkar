@@ -12,13 +12,15 @@ interface Props {
   autoStart?: boolean;
   hint?: string;
   size?: 'sm' | 'lg';
+  /** Language being spoken (defaults to the app language) */
+  speakLang?: string;
 }
 
 // Inline "recording…" panel: pulsing mic, level meter, timer and the live
 // transcript as you speak. Stop hands back the audio and the text.
-export function VoiceRecorder({ onDone, onCancel, autoStart = true, hint, size = 'sm' }: Props) {
+export function VoiceRecorder({ onDone, onCancel, autoStart = true, hint, size = 'sm', speakLang }: Props) {
   const { lang, t } = useLanguage();
-  const rec = useVoiceRecorder(lang);
+  const rec = useVoiceRecorder(speakLang || lang);
   const started = useRef(false);
 
   useEffect(() => {

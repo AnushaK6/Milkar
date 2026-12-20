@@ -37,6 +37,7 @@ exports.handler = async (event) => {
     if (method === 'POST' && path === '/events') {
       const body = JSON.parse(event.body || '{}');
       const { name, date, startDate, endDate, place, description } = body;
+      const theme = typeof body.theme === 'string' ? body.theme.slice(0, 24) : 'celebration';
       const start = startDate || date;
       if (!name || !start) return err('name and a start date are required');
 
@@ -48,7 +49,7 @@ exports.handler = async (event) => {
         date: endDate || start, // legacy single-date field = event end (used for expiry)
         startDate: start,
         endDate: endDate || start,
-        place: place || '', description: description || '',
+        place: place || '', description: description || '', theme,
         inviteCode, invitedEmails: [], status: 'active', createdBy: userId,
         createdAt: new Date().toISOString(),
       };
@@ -124,9 +125,10 @@ exports.handler = async (event) => {
     if (method === 'PUT') {
       await assertRole(eventId, userId, ROLES.CREATOR, ROLES.ADMIN);
       const body = JSON.parse(event.body || '{}');
-      const allowed = ['name', 'date', 'startDate', 'endDate', 'place', 'description', 'budget'];
+      const allowed = ['name', 'date', 'startDate', 'endDate', 'place', 'description', 'budget', 'theme'];
       const updates = {};
       for (const k of allowed) if (body[k] !== undefined) updates[k] = body[k];
+      if (updates.theme !== undefined) updates.theme = String(updates.theme).slice(0, 24);
       if (updates.budget !== undefined) updates.budget = updates.budget === '' || updates.budget === null ? null : Math.max(0, Number(updates.budget) || 0);
       // keep the legacy expiry-oriented date field aligned with the range end
       if (updates.endDate || updates.startDate) {

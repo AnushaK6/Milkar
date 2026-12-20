@@ -1,5 +1,9 @@
 import { useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { useLanguage } from '../contexts/LanguageContext';
+import { LANGUAGES } from '../lib/i18n';
+import { detectVoiceGender } from '../lib/voiceGender';
+import type { Event } from '../lib/types';
 import { Mic, Sparkles, X, Loader2 } from 'lucide-react';
 import { VoiceRecorder } from './VoiceRecorder';
 import type { Recording } from '../lib/useVoiceRecorder';
@@ -25,6 +29,11 @@ export function TaskCreationModal({ eventId, onClose, onCreated }: Props) {
   const [rawText, setRawText] = useState('');
   const [transcribing, setTranscribing] = useState(false);
   const [suggestion, setSuggestion] = useState<AISuggestion | null>(null);
+  const { lang } = useLanguage();
+  // People often speak a different language than their app language
+  const [speakLang, setSpeakLang] = useState(lang);
+  const [voiceGender, setVoiceGender] = useState<'male' | 'female' | undefined>();
+  const { data: event } = useQuery({ queryKey: ['event', eventId], queryFn: () => api.get<Event>(`/events/${eventId}`) });
 
   // Task form state
   const [title, setTitle] = useState('');
@@ -48,7 +57,7 @@ export function TaskCreationModal({ eventId, onClose, onCreated }: Props) {
     const uploaded = await uploadAttachment(r.blob, `task-${Date.now()}.${r.extension}`, 'voice', eventId);
     const started = await api.post<{ jobName: string }>('/voice/transcribe', {
       audioUrl: uploaded.s3Uri,
-      languageCode: transcribeLanguageCode(user?.preferredLanguage),
+      languageCode: transcribeLanguageCode(speakLang || user?.preferredLanguage),
     });
     for (let i = 0; i < 40; i++) {
       await new Promise((res) => setTimeout(res, 3000));
@@ -60,6 +69,7 @@ export function TaskCreationModal({ eventId, onClose, onCreated }: Props) {
   };
 
   const onVoiceDone = async (r: Recording) => {
+    detectVoiceGender(r.blob).then(setVoiceGender).catch(() => {});
     if (r.transcript) { feedToAi(r.transcript); return; }
     setTranscribing(true);
     try {
@@ -75,7 +85,11 @@ export function TaskCreationModal({ eventId, onClose, onCreated }: Props) {
   };
 
   const aiSuggestMutation = useMutation({
-    mutationFn: (text: string) => api.post<{ suggestion: AISuggestion }>('/ai/suggest-task', { rawText: text, tzOffset: new Date().getTimezoneOffset() }),
+    mutationFn: (text: string) => api.post<{ suggestion: AISuggestion }>('/ai/suggest-task', {
+      rawText: text, tzOffset: new Date().getTimezoneOffset(), language: speakLang,
+      eventStart: (event?.startDate || event?.date || '').slice(0, 10) || undefined,
+      eventContext: event ? `${event.name}${event.place ? ` at ${event.place}` : ''}` : undefined,
+    }),
     onSuccess: (data) => {
       const s = data.suggestion;
       setSuggestion(s);
@@ -98,15 +112,15 @@ export function TaskCreationModal({ eventId, onClose, onCreated }: Props) {
     mutationFn: () => api.post(`/events/${eventId}/tasks`, {
       title, description, priority,
       deadline: deadline ? fromLocalInputValue(deadline) : undefined,
-      location, peopleNeeded, proofType,
+      location, peopleNeeded, proofType, voiceGender,
     }),
     onSuccess: () => { toast.success('Task created!'); onCreated(); },
     onError: (e: Error) => toast.error(e.message),
   });
 
   return (
-    <div className="fixed inset-0 bg-black/50 z-50 flex items-end">
-      <div className="bg-white w-full rounded-t-2xl max-h-[90vh] overflow-y-auto">
+    <div className="sheet-backdrop">
+      <div className="sheet">
         <div className="sticky top-0 bg-white px-4 py-4 border-b border-gray-100 flex items-center justify-between">
           <h2 className="text-lg font-semibold">New Task</h2>
           <button onClick={onClose} className="p-1"><X size={20} /></button>
@@ -147,8 +161,19 @@ export function TaskCreationModal({ eventId, onClose, onCreated }: Props) {
                   {rawText && <p className="text-sm text-gray-500 italic px-4">“{rawText}”</p>}
                 </div>
               ) : (
-                <VoiceRecorder size="lg" onDone={onVoiceDone} onCancel={() => setMode('choice')}
-                  hint="Speak naturally, e.g. “Hall mein 40 kursiyan lagani hain, shaam 5 baje tak”" />
+                <>
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar -mx-1 px-1">
+                  <span className="text-xs text-gray-500 flex-shrink-0">Speaking in</span>
+                  {LANGUAGES.map((l) => (
+                    <button key={l.code} type="button" translate="no" onClick={() => setSpeakLang(l.code)}
+                      className={`flex-shrink-0 text-xs px-2.5 py-1 rounded-full border transition ${speakLang === l.code ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-gray-600 border-gray-200 hover:border-indigo-300'}`}>
+                      {l.label}
+                    </button>
+                  ))}
+                </div>
+                <VoiceRecorder key={speakLang} speakLang={speakLang} size="lg" onDone={onVoiceDone} onCancel={() => setMode('choice')}
+                  hint="Speak naturally in any language, e.g. “Hall mein 40 kursiyan lagani hain, shaam 5 baje tak, teen log chahiye”" />
+                </>
               )}
               <button onClick={() => setMode('text')} className="block mx-auto text-sm text-gray-400 hover:text-gray-600">
                 Type instead

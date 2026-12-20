@@ -294,7 +294,47 @@ const getUserLanguage = async (userId) => {
   return u.Item?.preferredLanguage || 'en';
 };
 
+// ── Attachments / voice notes ────────────────────────────────────────────────
+const GENDERS = new Set(['male', 'female']);
+
+/** Whitelist attachment fields from a request body (voiceGender is the
+ *  speaker's pitch class measured in the browser when the note was recorded). */
+const cleanAttachments = (list) => (Array.isArray(list) ? list : [])
+  .filter((a) => a && typeof a.fileUrl === 'string').slice(0, 5)
+  .map((a) => ({
+    fileUrl: a.fileUrl, fileName: a.fileName || '', kind: a.kind || 'file',
+    ...(a.transcript ? { transcript: String(a.transcript).slice(0, 2000) } : {}),
+    ...(GENDERS.has(a.voiceGender) ? { voiceGender: a.voiceGender } : {}),
+  }));
+
+const voiceGenderOf = (attachments) => (attachments || []).find((a) => GENDERS.has(a.voiceGender))?.voiceGender;
+
+/** Remember the speaker's voice so read-aloud of their other posts matches it. */
+const rememberVoice = async (userId, gender) => {
+  if (!userId || !GENDERS.has(gender)) return;
+  await db.update(process.env.USERS_TABLE, { userId }, 'SET voiceGender = :g', { ':g': gender }).catch(() => {});
+};
+
+/** Translate voice-note transcripts for a viewer; returns { attachments, changed }. */
+const localizeAttachments = async (attachments, lang, hint) => {
+  let changed = false;
+  const out = await Promise.all((attachments || []).map(async (a) => {
+    if (!a.transcript) return a;
+    let tr = a.translations?.[lang];
+    if (!tr) {
+      tr = await translateText(a.transcript, lang, 'auto', hint);
+      if (tr && tr !== a.transcript) {
+        a.translations = { ...(a.translations || {}), [lang]: tr };
+        changed = true;
+      }
+    }
+    return { ...a, displayTranscript: tr || a.transcript };
+  }));
+  return { attachments: out, changed };
+};
+
 module.exports = {
+  cleanAttachments, voiceGenderOf, rememberVoice, localizeAttachments,
   db, ok, err, getUserId,
   translateText, translateForLanguages, detectLanguage, runBudgeted,
   sendSNS, sendEmail, storeNotification, getEventLanguages, getUserLanguage,

@@ -1,3 +1,4 @@
+import { themeStyle } from '../lib/themes';
 import { PersonName, Avatar } from '../components/PersonSheet';
 import { confetti } from '../lib/confetti';
 import { useEffect } from 'react';
@@ -22,7 +23,7 @@ interface PersonalSummary {
 interface LeaderRow { userId: string; name: string; role: string; tasksCompleted: number; kudosReceived: number; tasksPosted: number }
 interface MoneyRow { userId: string; name: string; approved: number; spent: number; owed: number }
 interface SummaryResponse {
-  event: { eventId: string; name: string; place?: string; startDate?: string; endDate?: string; status: string; endedAt?: string };
+  event: { eventId: string; name: string; theme?: string; place?: string; startDate?: string; endDate?: string; status: string; endedAt?: string };
   isFinal: boolean;
   personal: PersonalSummary;
   stats: { totalTasks: number; completedTasks: number; approvedTasks: number; openTasks: number; lateTasks: number; totalKudos: number; memberCount: number; leaderboard: LeaderRow[] };
@@ -65,7 +66,7 @@ export function EventSummaryScreen() {
   const completion = s && s.totalTasks ? Math.round((s.completedTasks / s.totalTasks) * 100) : 0;
 
   return (
-    <div className="min-h-screen festive-header text-white">
+    <div className="min-h-screen festive-header !rounded-none text-white" style={themeStyle(data?.event.theme)}>
       <div className="px-4 pt-12 pb-6 max-w-2xl mx-auto">
         <div className="flex items-center gap-3 mb-5">
           <button onClick={() => navigate(-1)} className="p-1 -ml-1"><ArrowLeft size={20} /></button>
@@ -113,7 +114,7 @@ export function EventSummaryScreen() {
                   <p className="font-semibold">Thank you, {p.userName}!</p>
                   <p className="text-xs text-gray-500">{data?.isFinal ? 'Your thank-you note' : 'Preview — final note is sent when the event ends'}</p>
                 </div>
-                <ListenButton text={p.thankYouNote} className="!bg-indigo-50 !text-indigo-700 hover:!bg-indigo-100" />
+                <ListenButton tone="light" text={p.thankYouNote} />
               </div>
               <p className="text-gray-700 leading-relaxed">{p.thankYouNote}</p>
               {p.thankYouNoteOriginal && <p className="text-xs text-gray-400 mt-3 border-l-2 border-gray-200 pl-2">{p.thankYouNoteOriginal}</p>}

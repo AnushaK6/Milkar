@@ -4,6 +4,9 @@ import toast from 'react-hot-toast';
 
 type Mode = 'signin' | 'signup' | 'confirm';
 
+// Google sign-in needs a Google IdP on the user pool; show the button only once it's configured.
+const GOOGLE_ENABLED = import.meta.env.VITE_GOOGLE_SIGNIN === 'true';
+
 const LANGUAGES = [
   { code: 'en', label: 'English' },
   { code: 'hi', label: 'हिंदी (Hindi)' },
@@ -84,12 +87,29 @@ export function AuthScreen({ joinCode }: { joinCode?: string } = {}) {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-indigo-50 to-purple-50 flex items-center justify-center p-4">
-      <div className="w-full max-w-sm bg-white rounded-2xl shadow-lg p-6">
-        <div className="text-center mb-6">
-          <div className="text-4xl mb-2">🎉</div>
-          <h1 className="text-2xl font-bold text-indigo-600">Milkar</h1>
-          <p className="text-sm text-gray-500 mt-1">Volunteer event task manager</p>
+    <div className="min-h-screen lg:grid lg:grid-cols-2">
+      {/* Hero (top band on phones, left half on desktop) */}
+      <div className="festive-header lg:!rounded-none px-6 pt-12 pb-16 lg:p-14 flex flex-col justify-between">
+        <div className="flex items-center gap-2 font-extrabold text-xl">
+          <span className="w-9 h-9 rounded-xl bg-white/20 ring-1 ring-white/30 flex items-center justify-center">🤝</span> Milkar
+        </div>
+        <div className="mt-8 lg:mt-0 max-w-md">
+          <h1 className="text-3xl lg:text-5xl font-extrabold leading-[1.1]">Many hands,<br />one board.</h1>
+          <p className="text-white/85 mt-3 lg:text-lg">Post jobs, share them out, see what's done — for birthdays, weddings, parties, festivals and community drives. In everyone's own language.</p>
+          <div className="hidden lg:flex gap-3 mt-8 text-3xl">
+            {['🎂', '💍', '🎆', '🎄', '🪔', '🤝', '🏆'].map((e) => (
+              <span key={e} className="w-14 h-14 rounded-2xl bg-white/15 ring-1 ring-white/20 flex items-center justify-center">{e}</span>
+            ))}
+          </div>
+        </div>
+        <p className="hidden lg:block text-white/60 text-sm">Claim in one tap · voice in any language · money tracked fairly</p>
+      </div>
+
+      <div className="flex items-start lg:items-center justify-center px-4 -mt-10 lg:mt-0 pb-10 relative z-10">
+      <div className="w-full max-w-sm card p-6 animate-fade-up">
+        <div className="mb-5">
+          <h2 className="text-xl font-extrabold text-gray-900">{mode === 'signup' ? 'Create your account' : mode === 'confirm' ? 'Check your email' : 'Welcome back'}</h2>
+          <p className="text-sm text-gray-500 mt-0.5">{mode === 'signup' ? 'Takes less than a minute.' : mode === 'confirm' ? 'We sent you a code.' : 'Sign in to see your events.'}</p>
         </div>
 
         {joinCode && (
@@ -99,7 +119,7 @@ export function AuthScreen({ joinCode }: { joinCode?: string } = {}) {
           </div>
         )}
 
-        {mode !== 'confirm' && (
+        {mode !== 'confirm' && GOOGLE_ENABLED && (
           <>
             <button
               type="button"
@@ -123,7 +143,6 @@ export function AuthScreen({ joinCode }: { joinCode?: string } = {}) {
 
         {mode === 'confirm' && (
           <form onSubmit={handleConfirm} className="space-y-4">
-            <h2 className="text-lg font-semibold text-center">Confirm your email</h2>
             <p className="text-sm text-gray-500 text-center">Enter the code sent to {email}</p>
             <input
               className="input"
@@ -202,6 +221,7 @@ export function AuthScreen({ joinCode }: { joinCode?: string } = {}) {
             </p>
           </form>
         )}
+      </div>
       </div>
     </div>
   );

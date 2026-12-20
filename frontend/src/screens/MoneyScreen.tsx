@@ -1,3 +1,4 @@
+import { themeStyle } from '../lib/themes';
 import { useMemo, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation } from '@tanstack/react-query';
@@ -83,7 +84,7 @@ export function MoneyScreen() {
 
   return (
     <div className="min-h-screen bg-gray-50 pb-20">
-      <div className="festive-header px-4 pt-12 pb-6" style={{ backgroundImage: "radial-gradient(circle at 12px 12px, rgba(255,255,255,.14) 2px, transparent 2.5px), radial-gradient(circle at 100% 0%, rgba(251,191,36,.5), transparent 45%), linear-gradient(120deg, #059669 0%, #0d9488 55%, #7c2d92 100%)" }}>
+      <div className="festive-header px-4 pt-12 pb-7" style={themeStyle(event?.theme)}>
         <div className="flex items-center gap-3 mb-4">
           <button onClick={() => navigate(`/events/${eventId}`)} className="p-2 glass-chip"><ArrowLeft size={18} /></button>
           <h1 className="text-lg font-bold flex-1">{t('money')}</h1>

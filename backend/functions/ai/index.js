@@ -1,5 +1,5 @@
 const { BedrockRuntimeClient, InvokeModelCommand } = require('@aws-sdk/client-bedrock-runtime');
-const { ok, err, getUserId, db } = require('/opt/nodejs/utils');
+const { ok, err, getUserId, db, translateText, detectLanguage } = require('/opt/nodejs/utils');
 
 // Try the project region first; fall back to us-east-1 (historically where Nova
 // model access was enabled). Whichever answers first is cached.
@@ -85,7 +85,7 @@ const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'frida
 const toLocal = (d, offsetMin) => new Date(d.getTime() - offsetMin * 60000);
 const fromLocal = (d, offsetMin) => new Date(d.getTime() + offsetMin * 60000);
 
-const parseDeadline = (text, offsetMin) => {
+const parseDeadline = (text, offsetMin, eventStart) => {
   const t = text.toLowerCase();
   const nowLocal = toLocal(new Date(), offsetMin);
   let dayShift = null;
@@ -94,6 +94,12 @@ const parseDeadline = (text, offsetMin) => {
   else if (/\b(today|aaj|tonight|aaj raat)\b|आज/.test(t)) dayShift = 0;
   const wd = WEEKDAYS.findIndex((w) => t.includes(w));
   if (dayShift === null && wd >= 0) dayShift = ((wd - nowLocal.getUTCDay() + 7) % 7) || 7;
+  // Context: planning before the event → a bare time ("5 baje") means on the event's first day
+  if (dayShift === null && eventStart && /^\d{4}-\d{2}-\d{2}/.test(eventStart)) {
+    const [y, mo, d] = eventStart.slice(0, 10).split('-').map(Number);
+    const days = Math.round((Date.UTC(y, mo - 1, d) - Date.UTC(nowLocal.getUTCFullYear(), nowLocal.getUTCMonth(), nowLocal.getUTCDate())) / 86400000);
+    if (days > 0) dayShift = days;
+  }
 
   let hour = null; let minute = 0;
   const m = t.match(/\b(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm|a\.m\.|p\.m\.|baje|bje|o'?clock|बजे)/i)
@@ -123,18 +129,30 @@ const parseDeadline = (text, offsetMin) => {
 };
 
 const FILLER = /^(?:(?:urgent|important|asap|zaroori)\s*[:!-]?\s*|(?:please|pls|kindly|hey|hi|we need to|need to|we need|someone (?:should|needs to|to)|can someone|koi|kripya)\s+)/i;
+// Spoken time phrases that belong in the deadline field, not the title
+const TITLE_NOISE = [
+  /\s*(?:aaj|kal|parso|आज|कल|परसों)(?=\s|$)(?:\s+(?:subah|shaam|sham|dopahar|raat|सुबह|शाम|दोपहर|रात)(?=\s|$))?/gi,
+  /\s*(?:subah|shaam|sham|dopahar|raat|सुबह|शाम|दोपहर|रात)(?=\s)/gi,
+  /\s*\d{1,2}(?:[:.]\d{2})?\s*(?:baje|bje|बजे)(?:\s*(?:tak|तक))?/gi,
+  /\s*\b(?:at|by|before|around)?\s*\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)\b/gi,
+  /\s*\b(?:at|by|before)\s+\d{1,2}(?:[:.]\d{2})?(?=\s|$)/gi,
+  /\s*\b(?:today|tonight|tomorrow|day after tomorrow)(?:\s+(?:morning|evening|night|afternoon))?\b/gi,
+];
 const TIME_TAIL = /\s+(?:(?:by\s+)?(?:today|tonight|tomorrow|day after tomorrow)(?:\s+(?:morning|evening|night|afternoon))?|this (?:morning|evening)|kal|aaj|parso)\s*$/i;
 const makeTitle = (text) => {
   let first = text.split(/[,.;!?।\n]| by \d| tak\b| until /i)[0].trim().replace(FILLER, '').replace(FILLER, '');
+  for (const re of TITLE_NOISE) first = first.replace(re, ' ');
+  first = first.replace(/\s+/g, ' ').trim();
   first = first.replace(TIME_TAIL, '').trim();
   if (first.length < 4) first = text.trim();
-  const words = first.split(/\s+/).slice(0, 9).join(' ');
-  const title = words.length > 60 ? `${words.slice(0, 57)}…` : words;
+  const words = first.split(/\s+/).slice(0, 12).join(' ');
+  const title = words.length > 70 ? `${words.slice(0, 67)}…` : words;
   return title.charAt(0).toUpperCase() + title.slice(1);
 };
 
-const parseTaskFallback = (rawText, offsetMin = -330) => {
-  const text = normalizeDigits((rawText || '').trim());
+const parseTaskFallback = (rawText, offsetMin = -330, eventStart) => {
+  // "5 p.m." → "5 pm" so the dots don't end the title early
+  const text = normalizeDigits((rawText || '').trim()).replace(/\b([ap])\.m\.(?=\s+[A-Z])/g, '$1m.').replace(/\b([ap])\.m\.?/gi, '$1m');
 
   let peopleNeeded = null;
   for (const re of PEOPLE_RES) {
@@ -157,12 +175,43 @@ const parseTaskFallback = (rawText, offsetMin = -330) => {
     title: makeTitle(text) || 'Volunteer task',
     description: text,
     priority,
-    deadline: parseDeadline(text, offsetMin),
+    deadline: parseDeadline(text, offsetMin, eventStart),
     location,
     peopleNeeded,
     proofType,
     confidence: 'medium',
     engine: 'fallback',
+  };
+};
+
+// Languages the rules understand directly (English, Hindi, Hinglish). Anything
+// else (Tamil, Telugu, Bengali, French...) is translated to English only to read
+// the structure (numbers, times, places, urgency, proof); the title is put back
+// into the speaker's language and the description keeps their own words.
+const NATIVE_RULES = new Set(['en', 'hi']);
+const parseAnyLanguage = async (rawText, offsetMin, { language, eventStart } = {}) => {
+  const source = detectLanguage(rawText, language);
+  if (NATIVE_RULES.has(source)) return { ...parseTaskFallback(rawText, offsetMin, eventStart), sourceLanguage: source };
+
+  let english = rawText;
+  try { english = await translateText(rawText, 'en', source); } catch (_) { /* keep raw */ }
+  const direct = parseTaskFallback(rawText, offsetMin, eventStart);
+  const pivoted = english && english !== rawText;
+  if (!pivoted) return { ...direct, sourceLanguage: source };
+
+  const fromEn = parseTaskFallback(english, offsetMin, eventStart);
+  const back = async (t) => { try { return await translateText(t, source, 'en'); } catch (_) { return t; } };
+  const [title, location] = await Promise.all([
+    back(fromEn.title),
+    fromEn.location ? back(fromEn.location) : Promise.resolve(direct.location),
+  ]);
+  // Short place names translate back unreliably; keep the native word only if
+  // it is actually what was said, otherwise the (still readable) English one.
+  const said = (w) => !!w && rawText.includes(w.trim().slice(0, Math.max(2, Math.min(4, w.trim().length - 1))));
+  const place = said(location) ? location : (direct.location || fromEn.location);
+  return {
+    ...fromEn, title: title || fromEn.title, location: place || null,
+    description: rawText, sourceLanguage: source, engine: 'fallback+translate', parsedFrom: english,
   };
 };
 
@@ -189,6 +238,8 @@ exports.handler = async (event) => {
     if (method === 'POST' && path === '/ai/suggest-task') {
       const body = JSON.parse(event.body || '{}');
       const { rawText, eventContext } = body;
+      const language = typeof body.language === 'string' ? body.language : undefined;
+      const eventStart = typeof body.eventStart === 'string' ? body.eventStart : undefined;
       if (!rawText) return err('rawText is required');
       // Browser's Date#getTimezoneOffset (IST = -330); default to India
       const tzOffset = Number.isFinite(Number(body.tzOffset)) ? Number(body.tzOffset) : -330;
@@ -200,7 +251,9 @@ exports.handler = async (event) => {
       const system = `You are a task assistant for a volunteer event management app.
 Extract structured task details from raw text. Always respond with valid JSON only.`;
 
-      const prompt = `Extract task details from this text (it may be English, Hindi or Hinglish): "${rawText}"
+      const prompt = `Extract task details from this text. It may be in any language or a mix (English, Hindi, Hinglish, Tamil, Telugu, Bengali, Marathi, ...); the speaker's app language is "${language || 'unknown'}": "${rawText}"
+Write "title" and "description" in the SAME language and script as the text. Keep numbers, times and place names accurate.
+${eventStart ? `The event starts on ${eventStart}; if only a time is given and the event has not started yet, use the event's first day.` : ''}
 The user's current local time is ${localNow} (UTC${tz}). Resolve relative times like "kal", "tomorrow", "shaam 5 baje" against it and output the deadline in ISO 8601 with the ${tz} offset.
 peopleNeeded is the number of PEOPLE, not the number of items (e.g. "40 chairs" is not 40 people).
 ${eventContext ? `Event context: ${eventContext}` : ''}
@@ -222,13 +275,14 @@ Respond with JSON in this exact format:
         if (jsonMatch) {
           const suggestion = JSON.parse(jsonMatch[0]);
           suggestion.engine = 'bedrock';
+          suggestion.sourceLanguage = detectLanguage(rawText, language);
           return ok({ suggestion, rawText });
         }
       } catch (e) {
         console.warn('Bedrock unavailable, using deterministic parser:', e.message);
       }
 
-      return ok({ suggestion: parseTaskFallback(rawText, tzOffset), rawText });
+      return ok({ suggestion: await parseAnyLanguage(rawText, tzOffset, { language, eventStart }), rawText });
     }
 
     // POST /ai/summarize — crisp bullet points from task description
@@ -328,3 +382,5 @@ ${eventContext}`,
     return err('Internal server error', 500);
   }
 };
+
+exports._test = { parseTaskFallback, parseAnyLanguage };

@@ -26,6 +26,7 @@ export interface Event {
   invitedEmails?: string[];
   status: 'active' | 'ended';
   budget?: number | null;
+  theme?: string;
   createdBy: string;
   createdAt: string;
   role?: Role;
@@ -62,7 +63,7 @@ export interface Task {
   createdAt: string;
   updatedAt: string;
   translations?: Record<string, { title: string; description: string }>;
-  proof?: { note?: string; voiceNoteUrl?: string; photoUrl?: string; fileUrl?: string };
+  proof?: { note?: string; displayNote?: string; voiceNoteUrl?: string; photoUrl?: string; fileUrl?: string; transcript?: string; displayTranscript?: string; voiceGender?: 'male' | 'female' };
   comments?: Comment[];
   photoFlagged?: boolean;
   helpRequest?: { requestedBy: string; reason: string; additionalPeople: number; requestedAt?: string; fulfilledAt?: string };
@@ -84,7 +85,8 @@ export interface Comment {
   editedAt?: string;
   editedBy?: string;
   displayText?: string;
-  attachments?: Array<{ fileUrl: string; fileName?: string; kind: string; transcript?: string }>;
+  attachments?: Array<{ fileUrl: string; fileName?: string; kind: string; transcript?: string; displayTranscript?: string; voiceGender?: 'male' | 'female' }>;
+  voiceGender?: 'male' | 'female';
 }
 
 export interface Notification {
@@ -101,7 +103,8 @@ export interface Notification {
   userName?: string;
   displayText?: string;
   displayMessage?: string;
-  attachments?: Array<{ fileUrl: string; fileName?: string; kind: string; transcript?: string }>;
+  attachments?: Array<{ fileUrl: string; fileName?: string; kind: string; transcript?: string; displayTranscript?: string; voiceGender?: 'male' | 'female' }>;
+  voiceGender?: 'male' | 'female';
 }
 
 export interface Expense {

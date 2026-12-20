@@ -1,3 +1,5 @@
+import { themeStyle, themeOf } from '../lib/themes';
+import { VoiceTranscript } from '../components/VoiceTranscript';
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -113,7 +115,7 @@ export function TaskDetailScreen() {
       const photo = proofAttachments.find((a) => a.kind === 'proof');
       const voice = proofAttachments.find((a) => a.kind === 'voice');
       const file  = proofAttachments.find((a) => a.kind === 'file');
-      return api.post(`/tasks/${taskId}/done`, { note: proofNote, photoUrl: photo?.fileUrl, voiceNoteUrl: voice?.fileUrl, fileUrl: file?.fileUrl });
+      return api.post(`/tasks/${taskId}/done`, { note: proofNote, photoUrl: photo?.fileUrl, voiceNoteUrl: voice?.fileUrl, fileUrl: file?.fileUrl, transcript: voice?.transcript, voiceGender: voice?.voiceGender });
     },
     onSuccess: async () => {
       const photo = proofAttachments.find((a) => a.kind === 'proof');
@@ -173,13 +175,13 @@ export function TaskDetailScreen() {
 
   return (
     <div className="min-h-screen bg-gray-50 pb-10">
-      <div className={`px-4 pt-10 pb-6 ${isLate ? 'text-white bg-gradient-to-r from-rose-600 to-red-700' : 'festive-header'}`}>
+      <div className="festive-header px-4 pt-10 pb-7" style={isLate ? { backgroundImage: 'linear-gradient(125deg,#be123c,#dc2626)' } : themeStyle(event?.theme)}>
         <div className="flex items-center gap-3 mb-3 max-w-3xl mx-auto">
           <button onClick={() => navigate(-1)} className="p-2 glass-chip"><ArrowLeft size={18} /></button>
           <div className="flex-1 min-w-0">
             {event && (
               <button onClick={() => navigate(`/events/${task.eventId}`)} className="text-xs text-white/80 hover:text-white hover:underline truncate block">
-                🎪 {event.name} · board
+                {themeOf(event.theme).emoji} {event.name} · board
               </button>
             )}
             <h1 className="text-lg font-bold leading-tight">{displayField(task, 'title')}</h1>
@@ -192,13 +194,13 @@ export function TaskDetailScreen() {
           {isLate && <span className="text-xs bg-red-500 px-2 py-0.5 rounded-full">LATE</span>}
           {task.isFollowUp && <span className="text-xs bg-orange-400 px-2 py-0.5 rounded-full">Follow-up</span>}
           <span className="flex-1" />
-          <ListenButton text={[displayField(task, 'title'), displayField(task, 'description')].filter(Boolean).join('. ')} />
+          <ListenButton text={[displayField(task, 'title'), displayField(task, 'description')].filter(Boolean).join('. ')} speakerId={task.createdBy} />
         </div>
       </div>
 
       <div className="px-4 py-5 space-y-4 max-w-3xl mx-auto">
         {ended && (
-          <p className="text-sm bg-purple-50 border border-purple-200 text-purple-800 rounded-xl px-3 py-2">🪔 This event has ended — the task is kept for the record and can't be changed. Money can still be settled.</p>
+          <p className="text-sm bg-purple-50 border border-purple-200 text-purple-800 rounded-xl px-3 py-2">🏁 This event has ended — the task is kept for the record and can't be changed. Money can still be settled.</p>
         )}
         {/* Core details */}
         <div className="card p-4 space-y-3">
@@ -370,10 +372,18 @@ export function TaskDetailScreen() {
             {task.status === 'approved' && task.kudos && (
               <p className="text-sm bg-green-50 text-green-700 rounded-lg px-3 py-2">🎉 Kudos{task.kudosNote ? ` — “${task.kudosNote}”` : ''}</p>
             )}
-            {task.proof.note && <p className="text-sm text-gray-700">{task.proof.note}</p>}
+            {task.proof.note && (
+              <div className="flex items-start gap-2">
+                <p className="text-sm text-gray-700 flex-1"><Translated original={task.proof.note} translated={task.proof.displayNote} /></p>
+                <ListenButton tone="light" iconOnly text={task.proof.displayNote || task.proof.note} gender={task.proof.voiceGender} speakerId={task.claimedBy?.[0]} />
+              </div>
+            )}
             {task.proof.photoUrl && (isApprover || !task.photoFlagged) && <MediaPreview fileUrl={task.proof.photoUrl} kind="image" fileName="Proof photo" className="mt-1" />}
             {task.photoFlagged && !isApprover && <p className="text-xs text-orange-600">Photo pending admin review</p>}
             {task.proof.voiceNoteUrl && <MediaPreview fileUrl={task.proof.voiceNoteUrl} kind="audio" fileName="Voice note" className="mt-1" />}
+            {task.proof.transcript && task.proof.transcript !== task.proof.note && (
+              <VoiceTranscript original={task.proof.transcript} translated={task.proof.displayTranscript} gender={task.proof.voiceGender} />
+            )}
             {task.proof.fileUrl && <MediaPreview fileUrl={task.proof.fileUrl} kind="file" fileName="Attachment" className="mt-1" />}
           </div>
         )}
@@ -427,11 +437,18 @@ export function TaskDetailScreen() {
                       </div>
                     ) : (
                       <>
-                        {c.text && <p className="text-sm text-gray-700 mt-0.5"><Translated original={c.text} translated={c.displayText} /></p>}
+                        {c.text && (
+                          <div className="flex items-start gap-2 mt-0.5">
+                            <p className="text-sm text-gray-700 flex-1"><Translated original={c.text} translated={c.displayText} /></p>
+                            <ListenButton tone="light" iconOnly text={c.displayText || c.text} gender={c.voiceGender} speakerId={c.userId} />
+                          </div>
+                        )}
                         {(c.attachments || []).map((a, i) => (
                           <div key={i} className={`mt-2 ${a.kind === 'voice' ? 'max-w-xs' : a.kind === 'proof' ? 'w-40' : ''}`}>
                             <MediaPreview fileUrl={a.fileUrl} kind={a.kind === 'voice' ? 'audio' : a.kind === 'proof' ? 'image' : 'file'} fileName={a.fileName} />
-                            {a.kind === 'voice' && a.transcript && a.transcript !== c.text && <p className="text-xs text-gray-400 mt-1 italic">“{a.transcript}”</p>}
+                            {a.kind === 'voice' && a.transcript && a.transcript !== c.text && (
+                              <VoiceTranscript original={a.transcript} translated={a.displayTranscript} gender={a.voiceGender} speakerId={c.userId} />
+                            )}
                           </div>
                         ))}
                         {(mine || isApprover) && !ended && (

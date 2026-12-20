@@ -32,8 +32,8 @@ export function JoinEventModal({ onClose, onJoined }: Props) {
   });
 
   return (
-    <div className="fixed inset-0 bg-black/50 z-50 flex items-end">
-      <div className="bg-white w-full rounded-t-2xl">
+    <div className="sheet-backdrop">
+      <div className="sheet">
         <div className="px-4 py-4 border-b border-gray-100 flex items-center justify-between">
           <h2 className="text-lg font-semibold">Join Event</h2>
           <button onClick={onClose}><X size={20} /></button>

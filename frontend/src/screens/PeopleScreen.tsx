@@ -1,3 +1,4 @@
+import { themeStyle } from '../lib/themes';
 import { PersonName, Avatar } from '../components/PersonSheet';
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
@@ -62,7 +63,7 @@ export function PeopleScreen() {
 
   return (
     <div className="min-h-screen bg-gray-50 pb-20">
-      <div className="festive-header px-4 pt-12 pb-4">
+      <div className="festive-header px-4 pt-12 pb-6" style={themeStyle(event?.theme)}>
         <div className="flex items-center gap-3">
           <button onClick={() => navigate(`/events/${eventId}`)} className="p-2 glass-chip"><ArrowLeft size={18} /></button>
           <h1 className="text-lg font-bold flex-1">People</h1>

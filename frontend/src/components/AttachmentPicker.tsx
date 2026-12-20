@@ -6,6 +6,7 @@ import { VoiceRecorder } from './VoiceRecorder';
 import { useLanguage } from '../contexts/LanguageContext';
 import type { Recording } from '../lib/useVoiceRecorder';
 import toast from 'react-hot-toast';
+import { detectVoiceGender, type VoiceGender } from '../lib/voiceGender';
 
 export interface Attachment {
   fileUrl: string;
@@ -15,6 +16,8 @@ export interface Attachment {
   fileName: string;
   /** Live transcript of a recorded voice note */
   transcript?: string;
+  /** Pitch class of the speaker, so translated read-aloud can use a similar Polly voice */
+  voiceGender?: VoiceGender;
   /** Object URL for an instant local preview (never sent to the server) */
   localUrl?: string;
 }
@@ -60,7 +63,8 @@ export function AttachmentPicker({ eventId, taskId, value, onChange, compact, on
   const onRecorded = async (r: Recording) => {
     setRecording(false);
     if (r.durationSec < 1) { toast('Recording too short', { icon: '🎙️' }); return; }
-    await upload(r.blob, `voice-note-${Date.now()}.${r.extension}`, 'voice', { transcript: r.transcript || undefined });
+    const voiceGender = await detectVoiceGender(r.blob);
+    await upload(r.blob, `voice-note-${Date.now()}.${r.extension}`, 'voice', { transcript: r.transcript || undefined, voiceGender });
     if (r.transcript && onTranscript) onTranscript(r.transcript);
   };
 

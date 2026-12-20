@@ -57,5 +57,5 @@ export function transcribeLanguageCode(lang?: string): string {
 }
 
 /** Strip client-only fields (local previews) before sending attachments to the API. */
-export const toApiAttachments = (list: Array<{ fileUrl: string; fileName: string; kind: string; transcript?: string }>) =>
-  list.map(({ fileUrl, fileName, kind, transcript }) => ({ fileUrl, fileName, kind, transcript }));
+export const toApiAttachments = (list: Array<{ fileUrl: string; fileName: string; kind: string; transcript?: string; voiceGender?: string }>) =>
+  list.map(({ fileUrl, fileName, kind, transcript, voiceGender }) => ({ fileUrl, fileName, kind, transcript, voiceGender }));

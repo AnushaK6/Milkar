@@ -1,3 +1,6 @@
+import { themeStyle } from '../lib/themes';
+import { ListenButton } from '../components/ListenButton';
+import { VoiceTranscript } from '../components/VoiceTranscript';
 import { PersonName, Avatar } from '../components/PersonSheet';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { useParams, useNavigate } from 'react-router-dom';
@@ -58,7 +61,7 @@ export function UpdatesScreen() {
 
   return (
     <div className="min-h-screen bg-gray-50 pb-20">
-      <div className="festive-header px-4 pt-12 pb-4">
+      <div className="festive-header px-4 pt-12 pb-6" style={themeStyle(event?.theme)}>
         <div className="flex items-center gap-3">
           <button onClick={() => navigate(`/events/${eventId}`)} className="p-2 glass-chip"><ArrowLeft size={18} /></button>
           <h1 className="text-lg font-bold flex-1">{t('updates')}</h1>
@@ -80,7 +83,7 @@ export function UpdatesScreen() {
       <div className="px-4 py-5 space-y-3 max-w-2xl mx-auto">
         {tab === 'announcements' && (<>
           {ended ? (
-            <p className="text-sm bg-purple-50 border border-purple-200 text-purple-800 rounded-xl px-3 py-2">🪔 The event has ended — announcements are kept for the record but can't be added or changed.</p>
+            <p className="text-sm bg-purple-50 border border-purple-200 text-purple-800 rounded-xl px-3 py-2">🏁 The event has ended — announcements are kept for the record but can't be added or changed.</p>
           ) : (
           <div className="card p-4 space-y-2">
             <textarea className="input resize-none h-16" placeholder="Post an announcement..." value={newAnnouncement} onChange={(e) => setNewAnnouncement(e.target.value)} />
@@ -114,13 +117,20 @@ export function UpdatesScreen() {
                       </div>
                     ) : (
                       <>
-                        {ann.text && <p className="text-sm text-gray-800 whitespace-pre-line"><Translated original={ann.text} translated={ann.displayText} /></p>}
+                        {ann.text && (
+                          <div className="flex items-start gap-2">
+                            <p className="text-sm text-gray-800 whitespace-pre-line flex-1"><Translated original={ann.text} translated={ann.displayText} /></p>
+                            <ListenButton tone="light" iconOnly text={ann.displayText || ann.text} gender={ann.voiceGender} speakerId={ann.userId} />
+                          </div>
+                        )}
                         {(ann.attachments || []).length > 0 && (
                           <div className="mt-2 flex flex-wrap gap-2">
                             {ann.attachments!.map((a, i) => (
                               <div key={i} className={a.kind === 'voice' ? 'w-full max-w-xs' : a.kind === 'proof' ? 'w-36' : ''}>
                                 <MediaPreview fileUrl={a.fileUrl} kind={a.kind === 'voice' ? 'audio' : a.kind === 'proof' ? 'image' : 'file'} fileName={a.fileName} />
-                                {a.kind === 'voice' && a.transcript && a.transcript !== ann.text && <p className="text-xs text-gray-400 mt-1 italic">“{a.transcript}”</p>}
+                                {a.kind === 'voice' && a.transcript && a.transcript !== ann.text && (
+                                  <VoiceTranscript original={a.transcript} translated={a.displayTranscript} gender={a.voiceGender} speakerId={ann.userId} />
+                                )}
                               </div>
                             ))}
                           </div>

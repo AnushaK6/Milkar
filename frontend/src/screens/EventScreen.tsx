@@ -1,3 +1,4 @@
+import { themeStyle } from '../lib/themes';
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -63,7 +64,7 @@ export function EventScreen() {
     queryFn: () => api.get<Event>(`/events/${eventId}`),
   });
 
-  const { data: tasks = [], refetch: refetchTasks } = useQuery({
+  const { data: tasks = [], refetch: refetchTasks, isLoading: tasksLoading } = useQuery({
     queryKey: ['tasks', eventId],
     queryFn: () => api.get<Task[]>(`/events/${eventId}/tasks`),
     refetchInterval: 15000,
@@ -138,8 +139,8 @@ export function EventScreen() {
   ].filter(Boolean) as Array<{ key: string; emoji: string; title: string; sub: string; tone: string; onClick: () => void }>;
 
   const columns: Array<{ key: ColumnKey; title: string; emoji: string; tasks: Task[]; tint: string }> = [
-    { key: 'needs', title: t('needsPeople'), emoji: '🙌', tasks: needsPeopleTasks, tint: 'bg-orange-50/80 border-orange-100' },
-    { key: 'progress', title: t('claimed'), emoji: '⏳', tasks: claimedTasks, tint: 'bg-pink-50/70 border-pink-100' },
+    { key: 'needs', title: t('needsPeople'), emoji: '🙌', tasks: needsPeopleTasks, tint: 'bg-amber-50/70 border-amber-100' },
+    { key: 'progress', title: t('claimed'), emoji: '⏳', tasks: claimedTasks, tint: 'bg-indigo-50/60 border-indigo-100' },
     { key: 'done', title: t('done'), emoji: '🎉', tasks: doneTasks, tint: 'bg-emerald-50/70 border-emerald-100' },
   ];
   const COLLAPSED = 4;
@@ -147,7 +148,7 @@ export function EventScreen() {
   return (
     <div className="min-h-screen bg-gray-50 pb-24">
       {/* Header + hero */}
-      <div className="festive-header px-4 pt-10 pb-8">
+      <div className="festive-header px-4 pt-10 pb-8" style={themeStyle(event?.theme)}>
         <div className="max-w-6xl mx-auto">
           <div className="flex items-center gap-2 mb-3">
             <button onClick={() => navigate('/')} className="p-2 glass-chip" title="All events"><ArrowLeft size={18} /></button>
@@ -200,7 +201,7 @@ export function EventScreen() {
         {ended && (
           <div className="mx-4 mt-5 bg-gradient-to-r from-purple-50 to-pink-50 border border-purple-200 rounded-2xl p-4 flex items-center justify-between">
             <div>
-              <p className="text-sm font-bold text-purple-800">🪔 {t('eventEnded')}</p>
+              <p className="text-sm font-bold text-purple-800">🏁 {t('eventEnded')}</p>
               <p className="text-xs text-purple-600">Everything is read-only now (money can still be settled). Your thank-you note is ready.</p>
             </div>
             <button onClick={() => navigate(`/events/${eventId}/summary`)} className="btn-festive text-xs px-3 py-2 ml-3 flex-shrink-0">
@@ -239,14 +240,14 @@ export function EventScreen() {
 
         {/* Scope segmented control */}
         <div className="px-4 mt-5">
-          <div className="inline-flex bg-white rounded-full p-1 shadow-sm border border-orange-100 w-full sm:w-auto">
+          <div className="inline-flex bg-white rounded-full p-1 shadow-soft border border-gray-100 w-full sm:w-auto">
             {([
               { k: 'all', label: 'Everything', n: filteredTasks.length },
               { k: 'mine', label: "I'm on", n: filteredTasks.filter((tk) => tk.claimedBy?.includes(myUserId)).length },
               { k: 'posted', label: 'I posted', n: filteredTasks.filter((tk) => tk.createdBy === myUserId).length },
             ] as const).map((o) => (
               <button key={o.k} onClick={() => setScope(o.k)}
-                className={`flex-1 sm:flex-none px-4 py-1.5 rounded-full text-sm font-semibold transition ${scope === o.k ? 'bg-gradient-to-r from-orange-500 to-pink-600 text-white shadow' : 'text-gray-600 hover:text-gray-900'}`}>
+                className={`flex-1 sm:flex-none px-4 py-1.5 rounded-full text-sm font-semibold transition ${scope === o.k ? 'bg-gradient-to-r from-indigo-600 to-pink-500 text-white shadow' : 'text-gray-600 hover:text-gray-900'}`}>
                 {o.label} <span className={`ml-0.5 text-xs ${scope === o.k ? 'text-white/80' : 'text-gray-400'}`}>{o.n}</span>
               </button>
             ))}
@@ -271,7 +272,8 @@ export function EventScreen() {
                   <span className="ml-auto text-xs font-semibold bg-white rounded-full px-2 py-0.5 text-gray-600 shadow-sm">{col.tasks.length}</span>
                 </h3>
                 <div className="space-y-2.5">
-                  {list.length === 0 && (
+                  {tasksLoading && [0, 1].map((i) => <div key={i} className="h-28 rounded-2xl skeleton" />)}
+                  {!tasksLoading && list.length === 0 && (
                     <p className="text-sm text-gray-400 text-center py-6">
                       {col.key === 'needs' ? 'All spots filled 🎊' : t('noTasks')}
                     </p>

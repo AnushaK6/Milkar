@@ -13,10 +13,11 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 | | Item | Notes |
 |---|---|---|
 | ✅ | Email + password sign-up/login (Cognito) | `AuthScreen`, Amplify Auth |
-| 🟡 | Google sign-in | Button and Cognito domain exist, but **no Google IdP is set up on the user pool**. To finish: create a Google OAuth client, then deploy with `-c googleClientId=… -c googleClientSecret=…` |
+| 🟡 | Google sign-in | Button is hidden until `VITE_GOOGLE_SIGNIN=true`, because **no Google IdP is set up on the user pool**. To finish: create a Google OAuth client, then deploy with `-c googleClientId=… -c googleClientSecret=…` |
 | ✅ | Profile: name, phone, preferred language | `ProfileScreen`, `PUT /profile` |
 | ✅ | Phone visible to admins + people on the same task | `GET /events/{id}/members` shows the phone if it's you, you're an admin, visibility = all, or you share a task (unless visibility = none) |
 | ✅ | Sign-up says who can see the phone | Visibility picker on sign-up and profile |
+| ✅ | Invite while creating an event | Step 2 of Create event is the full invite panel: email invites, WhatsApp, share sheet, link and code |
 | ✅ | Join by invite link or code → admin approves | `/join/:code`. The pending code survives sign-up. "Waiting for approval" banner; admins notified |
 | ✅ | Roles per event in DynamoDB (Members table), not Cognito groups | |
 | ✅ | Someone can be in many events at once | Home lists every event |
@@ -33,7 +34,7 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 |---|---|---|
 | ✅ | Create by text | `TaskCreationModal` |
 | 🟡 | Create by voice in any language | Live mic uses browser speech-to-text (Web Speech API). The AWS Transcribe path is kept for when the SCP is lifted. Hindi, Hinglish and English parse well; other languages rely on the browser |
-| 🟡 | Parser fills fields, poster confirms | Bedrock Nova first (blocked for now), then a rule-based parser: number words in Hindi/English/Devanagari, kal/parso/shaam/baje, places, people vs. item counts, priority and proof hints, the user's own timezone. A confirm screen always comes before posting |
+| 🟡 | Parser fills fields, poster confirms (any language) | Bedrock Nova first (blocked for now), then a rule-based parser: number words in Hindi/English/Devanagari, kal/parso/shaam/baje, places, people vs. item counts, priority and proof hints, the user's own timezone. A confirm screen always comes before posting. **Other languages** (Tamil, Telugu, Bengali, French…): translated to English only to read the structure, then the title is put back into the speaker's language and the description keeps their words. A "Speaking in" picker sets the speech language. If no day is said and the event hasn't started yet, the deadline goes on the event's first day |
 | ✅ | Fields: title, priority, deadline, location, headcount (S/M/L or exact), proof type | |
 | ✅ | Show posting time | Task detail: "Posted by X · 2 hours ago" |
 | ✅ | "Needs people" at top, sorted by priority then deadline, late highlighted | Board column 1. Default "smart" sort puts late tasks first |
@@ -84,8 +85,8 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 | ✅ | **Whole UI translated** (menus, buttons, labels) | **Round 3:** `AutoTranslate` translates every on-screen English string through `/translate/batch` (cached in DynamoDB + the browser). Hindi uses hand-written strings. Names and original text are never translated |
 | 🟡 | Translated once per language and cached | DynamoDB cache keyed by sha256. Engine chain: **Amazon Translate → Bedrock → MyMemory (free) → original**. Translate/Bedrock are blocked right now, so MyMemory carries the load, with daily limits |
 | ✅ | Deadlines and headcounts never translated (structured fields) | |
-| 🟡 | Voice notes transcribed then translated | Transcript comes from browser speech on record; Transcribe is blocked |
-| ✅ | Spoken playback: Polly for Hindi + Indian English, phone TTS for the rest | `ListenButton` (Polly Kajal neural) |
+| 🟡 | Voice notes transcribed then translated | Transcript comes from browser speech on record (Transcribe is blocked); it is translated per viewer, shown with the original, and can be played back in the viewer's language |
+| ✅ | Spoken playback ("Listen") | Polly reads tasks, comments, announcements, proof notes, translated voice-note transcripts and the thank-you note. **Voice matches the speaker**: pitch is measured in the browser when a voice note is recorded (male/female), remembered per user, and used to pick Arjun (male) or Kajal (female) for Hindi/Indian English, and male/female voices for French, German, Spanish and Arabic. Chinese has only a female voice. Tamil, Telugu, Bengali and other languages Polly can't speak use the phone's voice, gender-matched where possible. Audio is cached in S3 by text+voice |
 | 🟡 | More languages (stretch) | 8 languages selectable; quality depends on the fallback engine |
 | 🟡 | "Use an i18n library" | Custom key table + DOM auto-translator instead of i18next. Same result, no extra dependency |
 
@@ -98,7 +99,7 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 | ✅ | Rekognition face detection: flagged photos visible only to poster/admins | |
 | 🟡 | "Until they confirm it can be shown" | Flag hides the photo, **but there's no "OK to show" button** to clear it |
 | ✅ | Edits inform affected people | |
-| 🟡 | Event data expires automatically after the event | S3 `events/` objects expire after 180 days. Tasks/Updates tables have TTL **enabled, but nothing writes `ttl` yet** (should be set on end event) |
+| ✅ | Event data expires automatically after the event | Tasks, announcements and notifications get a DynamoDB `ttl` (event date + 180 days). S3 `events/` objects (photos, receipts, voice, read-aloud audio) expire after 180 days |
 | ✅ | Profiles stay until deleted | |
 | ✅ | Ended events are read-only | **Round 3:** server returns 403 for any change to tasks, comments, reviews, announcements and members once ended. UI hides those controls. Money can still be settled |
 
@@ -133,7 +134,7 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 | | Item | Notes |
 |---|---|---|
 | ✅ | Mobile-first + bottom nav with five tabs | **Round 3:** Home · Board · Updates · People · Money, with an unread badge |
-| ✅ | Home / event board, task detail, updates, people, money | Festive redesign (marigold → rani-pink → plum, Baloo 2 font, bunting, confetti) |
+| ✅ | Home / event board, task detail, updates, people, money | Redesign: neutral violet/coral brand, Plus Jakarta Sans + Noto for Indian scripts, bottom-sheet dialogs, floating nav, skeleton loaders. **Each event has an occasion theme** (Celebration, Birthday, Wedding, New Year, Christmas, Festival, Get-together, Community drive, Sports day) that colours its screens |
 | ✅ | Sign-in, profile, language selector, task creation with confirm step | |
 | ✅ | Event settings for creator/admins | `EventEditModal` (name, dates, place, budget) |
 | ✅ | Summary screen at the end | Personal note, stats, leaderboard, money |
@@ -157,9 +158,8 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 
 ## Shortest path to "everything green"
 
-1. **Data expiry:** on end event, write `ttl = endedAt + 30 days` to that event's Tasks/Updates rows.
-2. **Face-flag clear:** add an "OK to show" button for poster/admins that sets `photoFlagged=false`.
-3. **Delete event** button for the creator in event settings.
-4. **Summarise** button on long task descriptions, and an **Ask Milkar** chat sheet on the board. Both should work once Bedrock is unblocked; add a rule-based fallback for the chat (e.g. "what's late?", "what am I on?").
-5. **Google IdP** on the user pool.
-6. Ask AWS to lift the SCP / finish verification. Translate, Transcribe, Textract and Bedrock then switch on automatically, because every path is already in the code.
+1. **Face-flag clear:** add an "OK to show" button for poster/admins that sets `photoFlagged=false`.
+2. **Delete event** button for the creator in event settings.
+3. **Summarise** button on long task descriptions, and an **Ask Milkar** chat sheet on the board. Both should work once Bedrock is unblocked; add a rule-based fallback for the chat (e.g. "what's late?", "what am I on?").
+4. **Google IdP** on the user pool.
+5. Ask AWS to lift the SCP / finish verification. Translate, Transcribe, Textract and Bedrock then switch on automatically, because every path is already in the code.

@@ -4,6 +4,7 @@ import { X } from 'lucide-react';
 import { api } from '../lib/api';
 import toast from 'react-hot-toast';
 import type { Event } from '../lib/types';
+import { THEMES } from '../lib/themes';
 
 interface Props {
   event: Event;
@@ -18,23 +19,37 @@ export function EventEditModal({ event, onClose, onSaved }: Props) {
   const [endDate, setEndDate] = useState((event.endDate || event.date || '').slice(0, 10));
   const [place, setPlace] = useState(event.place || '');
   const [description, setDescription] = useState(event.description || '');
+  const [theme, setTheme] = useState(event.theme || 'celebration');
 
   const saveMutation = useMutation({
     mutationFn: () => api.put(`/events/${event.eventId}`, {
-      name, startDate, endDate: endDate || startDate, place, description,
+      name, startDate, endDate: endDate || startDate, place, description, theme,
     }),
     onSuccess: () => { toast.success('Event updated'); onSaved(); },
     onError: (e: Error) => toast.error(e.message),
   });
 
   return (
-    <div className="fixed inset-0 bg-black/50 z-50 flex items-end">
-      <div className="bg-white w-full rounded-t-2xl max-h-[90vh] overflow-y-auto">
-        <div className="sticky top-0 bg-white px-4 py-4 border-b border-gray-100 flex items-center justify-between">
+    <div className="sheet-backdrop">
+      <div className="sheet">
+        <div className="sheet-handle" />
+        <div className="sticky top-0 bg-white px-4 py-3 border-b border-gray-100 flex items-center justify-between">
           <h2 className="text-lg font-semibold">Edit event</h2>
           <button onClick={onClose}><X size={20} /></button>
         </div>
         <div className="p-4 space-y-4">
+          <div>
+            <label className="text-xs text-gray-500 mb-1 block">Occasion &amp; look</label>
+            <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+              {THEMES.map((t) => (
+                <button key={t.key} type="button" onClick={() => setTheme(t.key)} title={t.label}
+                  className={`flex-shrink-0 flex flex-col items-center gap-1 w-[4.5rem] py-1.5 rounded-2xl border-2 transition ${theme === t.key ? 'border-indigo-500 bg-indigo-50' : 'border-transparent bg-gray-50'}`}>
+                  <span className="w-9 h-9 rounded-xl flex items-center justify-center text-lg" style={{ backgroundImage: t.gradient }}>{t.emoji}</span>
+                  <span className="text-[10px] font-semibold text-gray-600">{t.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
           <div>
             <label className="text-xs text-gray-500 mb-1 block">Name</label>
             <input className="input" value={name} onChange={(e) => setName(e.target.value)} />

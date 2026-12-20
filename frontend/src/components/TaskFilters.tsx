@@ -55,16 +55,16 @@ export function TaskFilters({ value: f, onChange, open, onToggle, resultCount }:
   ];
 
   return (
-    <div className="bg-white border-b border-gray-100">
+    <div>
       <div className="px-4 py-2 flex items-center gap-2">
         <div className="relative flex-1">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
           <input value={f.q} onChange={(e) => set({ q: e.target.value })} placeholder="Search tasks, places…"
-            className="w-full bg-gray-50 rounded-full pl-8 pr-8 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300" />
+            className="w-full bg-white border border-gray-200 shadow-soft rounded-full pl-8 pr-8 py-2 text-sm focus:outline-none focus:ring-4 focus:ring-indigo-100 focus:border-indigo-300" />
           {f.q && <button onClick={() => set({ q: '' })} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400"><X size={13} /></button>}
         </div>
         <button onClick={onToggle}
-          className={`flex items-center gap-1.5 text-xs font-medium rounded-full px-3 py-1.5 border transition-colors ${open || n ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'text-gray-600 border-gray-200'}`}>
+          className={`flex items-center gap-1.5 text-xs font-medium rounded-full px-3 py-2 border transition-colors ${open || n ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-white text-gray-600 border-gray-200'}`}>
           <SlidersHorizontal size={13} /> {t('filter')}{n > 0 && <span className="bg-indigo-600 text-white rounded-full px-1.5 text-[10px]">{n}</span>}
         </button>
       </div>

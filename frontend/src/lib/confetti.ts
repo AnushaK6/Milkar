@@ -1,6 +1,6 @@
-// Tiny dependency-free confetti burst (marigold / rani pink / plum / green),
+// Tiny dependency-free confetti burst in the brand + party colours,
 // fired on happy moments: taking a task, finishing, approving, ending an event.
-const COLORS = ['#f59e0b', '#fbbf24', '#e11d74', '#c9266f', '#7c2d92', '#10b981', '#f97316'];
+const COLORS = ['#7c3aed', '#a78bfa', '#ec4899', '#f97316', '#facc15', '#10b981', '#38bdf8'];
 
 export function confetti(opts: { count?: number; originY?: number } = {}) {
   if (typeof document === 'undefined') return;

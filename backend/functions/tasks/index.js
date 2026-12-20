@@ -1,5 +1,5 @@
 const { v4: uuidv4 } = require('uuid');
-const { db, ok, err, getUserId, storeNotification, getEventLanguages, translateForLanguages, translateText, detectLanguage, runBudgeted } = require('/opt/nodejs/utils');
+const { db, ok, err, getUserId, storeNotification, getEventLanguages, translateForLanguages, translateText, detectLanguage, runBudgeted, cleanAttachments, voiceGenderOf, rememberVoice, localizeAttachments } = require('/opt/nodejs/utils');
 const { SFNClient, StartExecutionCommand } = require('@aws-sdk/client-sfn');
 
 const sfn = new SFNClient({ region: process.env.REGION });
@@ -73,7 +73,14 @@ const localizeTasks = async (tasks, lang) => {
 const localizeComments = async (task, lang) => {
   const comments = task.comments || [];
   let changed = false;
+  const shown = new Map();
   const jobs = comments.map((c) => async () => {
+    // Voice-note transcripts are translated for the viewer too
+    if ((c.attachments || []).some((a) => a.transcript)) {
+      const r = await localizeAttachments(c.attachments, lang, c.lang);
+      shown.set(c.commentId, r.attachments);
+      if (r.changed) changed = true;
+    }
     const cur = c.translations?.[lang];
     if (!needsTranslation(c.text, cur, lang, c.lang)) return;
     const out = await translateText(c.text, lang, 'auto', c.lang);
@@ -87,7 +94,7 @@ const localizeComments = async (task, lang) => {
       'SET comments = :c', { ':c': comments, ':n': comments.length }, {}, 'size(comments) = :n',
     ).catch(() => {});
   }
-  return comments.map((c) => ({ ...c, displayText: c.translations?.[lang] || c.text }));
+  return comments.map((c) => ({ ...c, attachments: shown.get(c.commentId) || c.attachments, displayText: c.translations?.[lang] || c.text }));
 };
 
 exports.handler = async (event) => {
@@ -117,6 +124,9 @@ exports.handler = async (event) => {
       const ttl = eventEndDate
         ? Math.floor(new Date(eventEndDate).getTime() / 1000) + 180 * 24 * 3600
         : Math.floor(Date.now() / 1000) + 365 * 24 * 3600;
+
+      // Remember the poster's voice (measured from their voice description) for read-aloud
+      if (body.voiceGender) await rememberVoice(userId, body.voiceGender);
 
       // Auto-translate for all event languages
       const poster = await db.get(process.env.USERS_TABLE, { userId });
@@ -196,6 +206,13 @@ exports.handler = async (event) => {
       const user = await db.get(process.env.USERS_TABLE, { userId });
       const lang = user.Item?.preferredLanguage || 'en';
       const [localized] = await localizeTasks([task], lang);
+      // Proof note / voice transcript in the viewer's language (not stored; translation is cached)
+      if (localized.proof?.note) {
+        localized.proof = { ...localized.proof, displayNote: await translateText(localized.proof.note, lang, 'auto', task.sourceLanguage).catch(() => localized.proof.note) };
+      }
+      if (localized.proof?.transcript) {
+        localized.proof = { ...localized.proof, displayTranscript: await translateText(localized.proof.transcript, lang, 'auto', task.sourceLanguage).catch(() => localized.proof.transcript) };
+      }
       return ok({ ...localized, comments: await localizeComments(task, lang), viewerLanguage: lang });
     }
 
@@ -373,6 +390,9 @@ exports.handler = async (event) => {
       if (!task.claimedBy?.includes(userId)) return err('Only people on this task can mark it done');
       const body = JSON.parse(event.body || '{}');
       const { note, voiceNoteUrl, photoUrl, fileUrl } = body;
+      const voiceGender = ['male', 'female'].includes(body.voiceGender) ? body.voiceGender : null;
+      const transcript = body.transcript ? String(body.transcript).slice(0, 2000) : null;
+      if (voiceGender) await rememberVoice(userId, voiceGender);
 
       await db.update(process.env.TASKS_TABLE, { taskId },
         'SET #status = :s, proof = :p, doneAt = :da, doneBy = :db, updatedAt = :now',
@@ -383,6 +403,8 @@ exports.handler = async (event) => {
             voiceNoteUrl: voiceNoteUrl || null,
             photoUrl: photoUrl || null,
             fileUrl: fileUrl || null,
+            transcript,
+            voiceGender,
           },
           ':da': new Date().toISOString(),
           ':db': userId,
@@ -403,10 +425,9 @@ exports.handler = async (event) => {
       await requireApproved(eventId, userId);
       const body = JSON.parse(event.body || '{}');
       const text = String(body.text || '').trim();
-      const attachments = (Array.isArray(body.attachments) ? body.attachments : [])
-        .filter((a) => a && typeof a.fileUrl === 'string')
-        .slice(0, 5)
-        .map((a) => ({ fileUrl: a.fileUrl, fileName: a.fileName || '', kind: a.kind || 'file', ...(a.transcript ? { transcript: String(a.transcript).slice(0, 2000) } : {}) }));
+      const attachments = cleanAttachments(body.attachments);
+      const voiceGender = voiceGenderOf(attachments);
+      if (voiceGender) await rememberVoice(userId, voiceGender);
       if (!text && !attachments.length) return err('text or an attachment is required');
 
       const user = await db.get(process.env.USERS_TABLE, { userId });
@@ -414,6 +435,7 @@ exports.handler = async (event) => {
         commentId: uuidv4(),
         userId, userName: user.Item?.name || 'Unknown',
         text, attachments, lang: detectLanguage(text, user.Item?.preferredLanguage),
+        ...(voiceGender ? { voiceGender } : {}),
         createdAt: new Date().toISOString(),
       };
 

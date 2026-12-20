@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { X, Copy, MailPlus, Link2, Check, AlertTriangle, Trash2 } from 'lucide-react';
+import { X, Copy, MailPlus, Link2, Check, AlertTriangle, Trash2, MessageCircle, Share2, Send } from 'lucide-react';
 import { api } from '../lib/api';
 import toast from 'react-hot-toast';
 import type { Event } from '../lib/types';
@@ -21,10 +21,26 @@ interface InviteResult {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-// Manage sharing in one place: add invitees one by one, confirm before emailing
-// people without accounts, see per-person Sent/Failed/Added status, revoke any
-// invite, and copy the share link/code.
+// Manage sharing in one place: add invitees, confirm before emailing people
+// without accounts, see per-person Sent/Failed/Added status, revoke any
+// invite, and share the link/code (copy, WhatsApp, phone share sheet).
+// Used both from the event (Share button) and right after creating an event.
 export function InviteModal({ event, onClose, onMembersChanged }: Props) {
+  return (
+    <div className="sheet-backdrop" onClick={onClose}>
+      <div className="sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-handle" />
+        <div className="sticky top-0 bg-white/95 backdrop-blur px-5 py-3 border-b border-gray-100 flex items-center justify-between z-10">
+          <h2 className="text-lg font-bold">Invite people</h2>
+          <button onClick={onClose} className="p-1.5 rounded-full hover:bg-gray-100"><X size={20} /></button>
+        </div>
+        <InvitePanel event={event} onMembersChanged={onMembersChanged} />
+      </div>
+    </div>
+  );
+}
+
+export function InvitePanel({ event, onMembersChanged }: { event: Event; onMembersChanged?: () => void }) {
   const [draft, setDraft] = useState('');
   const [pending, setPending] = useState<string[]>([]);
   const [results, setResults] = useState<InviteResult[]>([]);
@@ -81,18 +97,40 @@ export function InviteModal({ event, onClose, onMembersChanged }: Props) {
 
   const inviteLink = `${window.location.origin}/#/join/${event.inviteCode}`;
 
-  return (
-    <div className="fixed inset-0 bg-black/50 z-50 flex items-end">
-      <div className="bg-white w-full rounded-t-2xl max-h-[90vh] overflow-y-auto">
-        <div className="sticky top-0 bg-white px-4 py-4 border-b border-gray-100 flex items-center justify-between">
-          <h2 className="text-lg font-semibold">Invite people</h2>
-          <button onClick={onClose}><X size={20} /></button>
-        </div>
+  const shareText = `Join "${event.name}" on Milkar 🎉\nCode: ${event.inviteCode}\n${inviteLink}`;
+  const nativeShare = async () => {
+    try {
+      if (navigator.share) await navigator.share({ title: event.name, text: shareText, url: inviteLink });
+      else { await navigator.clipboard.writeText(shareText); toast.success('Invite copied'); }
+    } catch { /* cancelled */ }
+  };
 
-        <div className="p-4 space-y-5">
+  return (
+    <>
+        <div className="p-5 space-y-5">
+          {/* Share: the fastest way in */}
+          <div className="rounded-2xl bg-gradient-to-br from-indigo-50 to-pink-50 border border-indigo-100 p-4">
+            <p className="section-title flex items-center gap-1 mb-2"><Link2 size={12} /> Share link or code</p>
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-xs text-gray-500">Invite code</p>
+                <p data-notranslate className="text-3xl font-extrabold tracking-[.25em] text-indigo-700">{event.inviteCode}</p>
+              </div>
+              <button onClick={() => { navigator.clipboard.writeText(inviteLink); toast.success('Link copied!'); }}
+                className="btn-ghost !py-2 !px-3 text-sm"><Copy size={15} /> Copy link</button>
+            </div>
+            <div className="grid grid-cols-2 gap-2 mt-3">
+              <a href={`https://wa.me/?text=${encodeURIComponent(shareText)}`} target="_blank" rel="noreferrer"
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-sm font-semibold text-white bg-[#25D366] hover:brightness-105">
+                <MessageCircle size={16} /> WhatsApp
+              </a>
+              <button onClick={nativeShare} className="btn-festive py-2.5 text-sm"><Share2 size={15} /> Share…</button>
+            </div>
+          </div>
+
           <div>
             <label className="text-xs font-medium text-gray-600 mb-1 block flex items-center gap-1">
-              <MailPlus size={13} /> Add invitee (one at a time)
+              <MailPlus size={13} /> Invite by email
             </label>
             <div className="flex gap-2">
               <input
@@ -113,12 +151,6 @@ export function InviteModal({ event, onClose, onMembersChanged }: Props) {
                     <span className="text-sm text-gray-700">{email}</span>
                     <div className="flex items-center gap-3">
                       <button
-                        onClick={() => setConfirmNewAccounts(pending)}
-                        className="text-xs text-indigo-600 font-medium"
-                      >
-                        Send invites
-                      </button>
-                      <button
                         onClick={() => setPending((p) => p.filter((x) => x !== email))}
                         className="text-xs text-red-500"
                       >
@@ -127,6 +159,11 @@ export function InviteModal({ event, onClose, onMembersChanged }: Props) {
                     </div>
                   </div>
                 ))}
+                {!confirmNewAccounts && (
+                  <button onClick={() => setConfirmNewAccounts(pending)} className="btn-primary w-full !py-2.5 text-sm">
+                    <Send size={15} /> Send {pending.length} invite{pending.length > 1 ? 's' : ''}
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -190,22 +227,6 @@ export function InviteModal({ event, onClose, onMembersChanged }: Props) {
             </div>
           )}
 
-          <div className="bg-gray-50 rounded-xl p-3">
-            <p className="text-xs text-gray-500 mb-2 flex items-center gap-1"><Link2 size={12} /> Share link or code</p>
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <p className="text-xs text-gray-400">Invite code</p>
-                <p className="text-2xl font-bold tracking-widest text-indigo-600">{event.inviteCode}</p>
-              </div>
-              <button
-                onClick={() => { navigator.clipboard.writeText(inviteLink); toast.success('Link copied!'); }}
-                className="bg-indigo-600 text-white p-2 rounded-lg"
-              >
-                <Copy size={16} />
-              </button>
-            </div>
-          </div>
-
           {event.invitedEmails && event.invitedEmails.length > 0 && (
             <div>
               <p className="text-xs font-medium text-gray-600 mb-1">Previously invited ({event.invitedEmails.length})</p>
@@ -219,7 +240,6 @@ export function InviteModal({ event, onClose, onMembersChanged }: Props) {
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </>
   );
 }

@@ -89,7 +89,7 @@ exports.handler = async (event) => {
     const isAdmin = ['creator', 'admin'].includes(member.Item.role);
     const money = buildMoneyStats(expenses, usersById);
     return ok({
-      event: { eventId, name: ev.name, place: ev.place, startDate: ev.startDate, endDate: ev.endDate, status: ev.status, endedAt: ev.endedAt },
+      event: { eventId, name: ev.name, place: ev.place, startDate: ev.startDate, endDate: ev.endDate, status: ev.status, endedAt: ev.endedAt, theme: ev.theme },
       isFinal: ev.status === 'ended',
       personal,
       stats: buildEventStats(tasks, members, usersById),

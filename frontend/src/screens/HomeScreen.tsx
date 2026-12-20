@@ -1,12 +1,20 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { Plus, Calendar, MapPin, Users, ChevronRight, LogOut, User } from 'lucide-react';
+import { Plus, Calendar, MapPin, LogOut, Ticket, ChevronRight, Sparkles } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import type { Event } from '../lib/types';
 import { CreateEventModal } from '../components/CreateEventModal';
 import { JoinEventModal } from '../components/JoinEventModal';
+import { LanguageMenu } from '../components/LanguageMenu';
+import { Avatar } from '../components/PersonSheet';
+import { themeOf, themeStyle } from '../lib/themes';
+
+const greeting = () => {
+  const h = new Date().getHours();
+  return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+};
 
 export function HomeScreen() {
   const { user, signOut } = useAuth();
@@ -21,138 +29,131 @@ export function HomeScreen() {
 
   const activeEvents = events.filter((e) => e.status === 'active');
   const endedEvents = events.filter((e) => e.status === 'ended');
+  const firstName = (user?.name || 'there').split(' ')[0];
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      {/* Header */}
-      <div className="festive-header px-4 pt-12 pb-10">
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="text-white/80 text-sm">Namaste 🙏 welcome back</p>
-            <h1 className="text-xl font-bold">{user?.name || 'Volunteer'} 👋</h1>
+    <div className="min-h-screen pb-10">
+      <div className="festive-header px-4 pt-10 pb-14">
+        <div className="max-w-4xl mx-auto">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 font-extrabold text-lg tracking-tight">
+              <span className="w-8 h-8 rounded-xl bg-white/20 ring-1 ring-white/30 flex items-center justify-center">🤝</span> Milkar
+            </div>
+            <div className="flex items-center gap-2">
+              <LanguageMenu />
+              <button onClick={() => navigate('/profile')} className="rounded-full ring-2 ring-white/40 hover:ring-white transition" title="Profile">
+                <Avatar userId={user?.userId} name={user?.name} size={34} ring={false} />
+              </button>
+              <button onClick={signOut} className="p-2 glass-chip" title="Sign out"><LogOut size={16} /></button>
+            </div>
           </div>
-          <div className="flex gap-2">
-            <button onClick={() => navigate('/profile')} className="p-2 glass-chip">
-              <User size={18} />
-            </button>
-            <button onClick={signOut} className="p-2 glass-chip">
-              <LogOut size={18} />
-            </button>
+          <div className="mt-6">
+            <p className="text-white/80 text-sm">{greeting()},</p>
+            <h1 data-notranslate className="text-3xl font-extrabold leading-tight">{firstName} 👋</h1>
+            <p className="text-white/85 text-sm mt-1">
+              {activeEvents.length ? `${activeEvents.length} event${activeEvents.length > 1 ? 's' : ''} on the go` : 'Plan something together'}
+            </p>
           </div>
         </div>
       </div>
 
-      <div className="px-4 -mt-6 relative z-10 max-w-3xl mx-auto">
-        {/* Action buttons */}
-        <div className="flex gap-3 mb-6">
-          <button
-            onClick={() => setShowCreate(true)}
-            className="flex-1 card p-4 flex items-center gap-3 hover:bg-indigo-50 transition-colors"
-          >
-            <div className="bg-indigo-100 p-2 rounded-lg">
-              <Plus className="text-indigo-600" size={20} />
-            </div>
-            <span className="font-medium text-gray-700">Create Event</span>
+      <div className="px-4 -mt-9 relative z-10"><div className="max-w-4xl mx-auto">
+        <div className="grid grid-cols-2 gap-3 mb-7">
+          <button onClick={() => setShowCreate(true)} className="card p-4 text-left hover:shadow-lift hover:-translate-y-0.5 transition group">
+            <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-indigo-600 to-pink-500 text-white flex items-center justify-center shadow-md shadow-indigo-200 group-hover:scale-105 transition"><Plus size={22} /></span>
+            <p className="font-bold text-gray-900 mt-3">Create event</p>
+            <p className="text-xs text-gray-500">Birthday, wedding, party, drive…</p>
           </button>
-          <button
-            onClick={() => setShowJoin(true)}
-            className="flex-1 card p-4 flex items-center gap-3 hover:bg-green-50 transition-colors"
-          >
-            <div className="bg-green-100 p-2 rounded-lg">
-              <Users className="text-green-600" size={20} />
-            </div>
-            <span className="font-medium text-gray-700">Join Event</span>
+          <button onClick={() => setShowJoin(true)} className="card p-4 text-left hover:shadow-lift hover:-translate-y-0.5 transition group">
+            <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-500 text-white flex items-center justify-center shadow-md shadow-emerald-100 group-hover:scale-105 transition"><Ticket size={20} /></span>
+            <p className="font-bold text-gray-900 mt-3">Join event</p>
+            <p className="text-xs text-gray-500">Have a code or link?</p>
           </button>
         </div>
 
-        {/* Active events */}
         {isLoading ? (
-          <div className="text-center py-12 text-gray-400">Loading events...</div>
+          <div className="grid sm:grid-cols-2 gap-4">
+            {[0, 1].map((i) => <div key={i} className="h-44 rounded-2xl skeleton" />)}
+          </div>
         ) : (
           <>
             {activeEvents.length > 0 && (
-              <div className="mb-6">
-                <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">Active Events</h2>
+              <section className="mb-8">
+                <h2 className="section-title mb-3">Your events</h2>
                 <div className="grid sm:grid-cols-2 gap-4">
-                  {activeEvents.map((ev) => (
-                    <EventCard key={ev.eventId} event={ev} onClick={() => navigate(`/events/${ev.eventId}`)} />
+                  {activeEvents.map((ev, i) => (
+                    <EventCard key={ev.eventId} event={ev} delay={i} onClick={() => navigate(`/events/${ev.eventId}`)} />
                   ))}
                 </div>
-              </div>
+              </section>
             )}
 
             {endedEvents.length > 0 && (
-              <div className="mb-6">
-                <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">Past Events</h2>
-                <div className="grid sm:grid-cols-2 gap-4 opacity-90">
-                  {endedEvents.map((ev) => (
-                    <EventCard key={ev.eventId} event={ev}
+              <section className="mb-6">
+                <h2 className="section-title mb-3">Past events</h2>
+                <div className="grid sm:grid-cols-2 gap-4">
+                  {endedEvents.map((ev, i) => (
+                    <EventCard key={ev.eventId} event={ev} delay={i} past
                       onClick={() => navigate(`/events/${ev.eventId}`)}
-                      onSummary={() => navigate(`/events/${ev.eventId}/summary`)}
-                    />
+                      onSummary={() => navigate(`/events/${ev.eventId}/summary`)} />
                   ))}
                 </div>
-              </div>
+              </section>
             )}
 
             {events.length === 0 && (
-              <div className="text-center py-16">
-                <div className="text-5xl mb-4">🎪</div>
-                <p className="text-gray-500 font-medium">No events yet</p>
-                <p className="text-gray-400 text-sm mt-1">Create or join an event to get started</p>
+              <div className="card text-center py-12 px-6">
+                <div className="text-5xl mb-3">🎈</div>
+                <p className="font-bold text-gray-800 text-lg">No events yet</p>
+                <p className="text-gray-500 text-sm mt-1 max-w-xs mx-auto">Create one and invite your people, or join with a code someone shared.</p>
+                <button onClick={() => setShowCreate(true)} className="btn-primary mt-5"><Sparkles size={16} /> Create your first event</button>
               </div>
             )}
           </>
         )}
       </div>
 
-      {showCreate && <CreateEventModal onClose={() => setShowCreate(false)} onCreated={() => { refetch(); setShowCreate(false); }} />}
+      </div>
+      {showCreate && (
+        <CreateEventModal onClose={() => setShowCreate(false)}
+          onCreated={(ev) => { refetch(); setShowCreate(false); if (ev) navigate(`/events/${ev.eventId}`); }} />
+      )}
       {showJoin && <JoinEventModal onClose={() => setShowJoin(false)} onJoined={() => { refetch(); setShowJoin(false); }} />}
     </div>
   );
 }
 
-const COVERS = [
-  'from-orange-400 via-pink-500 to-fuchsia-600',
-  'from-amber-300 via-orange-500 to-rose-600',
-  'from-teal-400 via-emerald-500 to-lime-500',
-  'from-fuchsia-500 via-purple-600 to-indigo-700',
-  'from-rose-400 via-red-500 to-amber-500',
-];
-const EMOJI = ['🪔', '🎪', '🌼', '🎉', '🥁', '🪁'];
-function hashOf(s: string) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h); }
-
-function EventCard({ event, onClick, onSummary }: { event: Event; onClick: () => void; onSummary?: () => void }) {
+function EventCard({ event, onClick, onSummary, past, delay = 0 }: { event: Event; onClick: () => void; onSummary?: () => void; past?: boolean; delay?: number }) {
   const start = (event.startDate || event.date || '').slice(0, 10);
   const end = (event.endDate || '').slice(0, 10);
   const dateLabel = start && end && end !== start ? `${start} → ${end}` : start;
-  const h = hashOf(event.eventId);
+  const th = themeOf(event.theme);
 
   return (
     <div role="button" tabIndex={0} onClick={onClick} onKeyDown={(e) => { if (e.key === 'Enter') onClick(); }}
-      className="card overflow-hidden text-left hover:-translate-y-0.5 hover:shadow-lg transition cursor-pointer">
-      <div className={`h-20 bg-gradient-to-br ${COVERS[h % COVERS.length]} relative`}
-        style={{ backgroundImage: undefined }}>
-        <div className="absolute inset-0 opacity-30" style={{ backgroundImage: 'radial-gradient(circle at 10px 10px, white 1.5px, transparent 2px)', backgroundSize: '20px 20px' }} />
-        <span className="absolute right-3 bottom-2 text-4xl drop-shadow">{EMOJI[h % EMOJI.length]}</span>
+      style={{ animationDelay: `${delay * 60}ms` }}
+      className={`card overflow-hidden text-left hover:-translate-y-1 hover:shadow-lift transition cursor-pointer animate-fade-up ${past ? 'opacity-90' : ''}`}>
+      <div className="h-24 relative overflow-hidden" style={themeStyle(event.theme)}>
+        {th.motif.map((m, i) => (
+          <span key={i} className="absolute text-white/30 select-none" style={{ left: `${18 + i * 27}%`, top: `${15 + (i % 2) * 40}%`, fontSize: 14 + i * 6 }}>{m}</span>
+        ))}
+        <span className="absolute right-4 bottom-2 text-5xl drop-shadow-lg">{th.emoji}</span>
         <div className="absolute left-3 top-3 flex gap-1.5">
-          {event.role && <span className="text-[11px] px-2 py-0.5 rounded-full font-semibold bg-white/90 text-gray-800 capitalize">{event.role}</span>}
-          {event.status === 'ended' && <span className="text-[11px] px-2 py-0.5 rounded-full font-semibold bg-black/30 text-white">Ended</span>}
+          {event.role && <span className="chip bg-white/90 text-gray-800 capitalize">{event.role}</span>}
+          {past && <span className="chip bg-black/30 text-white">Ended</span>}
+          {event.memberStatus === 'pending' && <span className="chip bg-amber-300 text-amber-900">Awaiting approval</span>}
         </div>
       </div>
       <div className="p-4 flex items-start gap-2">
         <div className="flex-1 min-w-0">
           <h3 className="font-bold text-gray-900 text-lg leading-tight truncate">{event.name}</h3>
-          <div className="flex items-center gap-3 text-sm text-gray-500 mt-0.5 flex-wrap">
-            <span className="flex items-center gap-1"><Calendar size={12} /> {dateLabel}</span>
-            {event.place && <span className="flex items-center gap-1"><MapPin size={12} /> {event.place}</span>}
+          <div className="flex items-center gap-3 text-sm text-gray-500 mt-1 flex-wrap">
+            {dateLabel && <span className="flex items-center gap-1"><Calendar size={13} /> {dateLabel}</span>}
+            {event.place && <span className="flex items-center gap-1 truncate"><MapPin size={13} /> {event.place}</span>}
           </div>
-          {event.memberStatus === 'pending' && (
-            <span className="mt-2 inline-block text-xs bg-yellow-100 text-yellow-700 px-2 py-0.5 rounded-full">Waiting for approval</span>
-          )}
           {onSummary && event.memberStatus !== 'pending' && (
             <button type="button" onClick={(e) => { e.stopPropagation(); onSummary(); }}
-              className="mt-2 inline-flex items-center gap-1 text-xs font-medium bg-purple-50 text-purple-700 border border-purple-100 px-2.5 py-1 rounded-full hover:bg-purple-100">
+              className="mt-3 chip bg-indigo-50 text-indigo-700 hover:bg-indigo-100">
               🏅 Summary &amp; thank-you note
             </button>
           )}

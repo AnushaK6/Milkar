@@ -1,5 +1,5 @@
 const { v4: uuidv4 } = require('uuid');
-const { db, ok, err, getUserId, translateText, detectLanguage, getUserLanguage, runBudgeted } = require('/opt/nodejs/utils');
+const { db, ok, err, getUserId, translateText, detectLanguage, getUserLanguage, runBudgeted, cleanAttachments, voiceGenderOf, rememberVoice, localizeAttachments } = require('/opt/nodejs/utils');
 
 // Show each text in the viewer's language (cached per language by translateText).
 const localize = async (items, field, lang, outField, hintOf = () => undefined) => {
@@ -87,9 +87,9 @@ exports.handler = async (event) => {
 
     const body = JSON.parse(event.body || '{}');
     const text = String(body.text || '').trim();
-    const attachments = (Array.isArray(body.attachments) ? body.attachments : [])
-      .filter((a) => a && typeof a.fileUrl === 'string').slice(0, 5)
-      .map((a) => ({ fileUrl: a.fileUrl, fileName: a.fileName || '', kind: a.kind || 'file', ...(a.transcript ? { transcript: String(a.transcript).slice(0, 2000) } : {}) }));
+    const attachments = cleanAttachments(body.attachments);
+    const voiceGender = voiceGenderOf(attachments);
+    if (voiceGender) await rememberVoice(userId, voiceGender);
     if (!text && !attachments.length) return err('text or an attachment is required');
 
     const user = await db.get(process.env.USERS_TABLE, { userId });
@@ -103,6 +103,7 @@ exports.handler = async (event) => {
       updateId, eventId,
       type: 'ANNOUNCEMENT',
       text, userId, attachments,
+      ...(voiceGender ? { voiceGender } : {}),
       lang: detectLanguage(text, user.Item?.preferredLanguage),
       userName: user.Item?.name || 'Unknown',
       pinned: false,
@@ -167,7 +168,13 @@ exports.handler = async (event) => {
     });
 
     const lang = await getUserLanguage(userId);
-    return ok(await localize(unique, 'text', lang, 'displayText', (a) => a.lang));
+    const localized = await localize(unique, 'text', lang, 'displayText', (a) => a.lang);
+    // Voice-note transcripts in the viewer's language (cached in the translations table)
+    await runBudgeted(localized.map((a) => async () => {
+      if (!(a.attachments || []).some((x) => x.transcript)) return;
+      a.attachments = (await localizeAttachments(a.attachments.map((x) => ({ ...x })), lang, a.lang)).attachments;
+    }), { budgetMs: 5000 });
+    return ok(localized);
   }
 
   // PUT /events/:eventId/announcements/:updateId — edit (author or admins)
