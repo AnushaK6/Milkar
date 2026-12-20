@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Camera, Mic, Paperclip, X, Loader2 } from 'lucide-react';
-import { uploadAttachment } from '../lib/uploads';
+import { uploadAttachment, checkImage } from '../lib/uploads';
 import { MediaPreview } from './MediaPreview';
 import { VoiceRecorder } from './VoiceRecorder';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -51,7 +51,14 @@ export function AttachmentPicker({ eventId, taskId, value, onChange, compact, on
   const upload = async (blob: Blob, fileName: string, kind: Attachment['kind'], extra: Partial<Attachment> = {}) => {
     setUploading(kind === 'proof' ? 'photo' : kind);
     try {
+      // 15 MB is plenty for a phone photo, voice note or PDF
+      if (blob.size > 15 * 1024 * 1024) throw new Error('That file is over 15 MB — please pick a smaller one');
       const r = await uploadAttachment(blob, fileName, kind, eventId, taskId);
+      // Pictures go through Rekognition moderation; unsafe ones are deleted
+      if ((blob.type || '').startsWith('image/')) {
+        const check = await checkImage(r.key).catch(() => ({ safe: true } as { safe: boolean; reason?: string }));
+        if (!check.safe) throw new Error(check.reason || 'This picture was blocked. Please choose another.');
+      }
       onChange([...latest.current, { ...r, kind, fileName, localUrl: URL.createObjectURL(blob), ...extra }]);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Upload failed');

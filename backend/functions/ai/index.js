@@ -315,7 +315,7 @@ Respond with a JSON array of strings: ["point 1", "point 2", ...]`;
       if (!message || !eventId) return err('message and eventId are required');
 
       const member = await db.get(process.env.MEMBERS_TABLE, { eventId, userId });
-      if (!member.Item) return err('Forbidden', 403);
+      if (!member.Item || member.Item.status !== 'approved') return err('Forbidden', 403);
 
       const ev = await db.get(process.env.EVENTS_TABLE, { eventId });
       const tasksRes = await db.query({

@@ -4,7 +4,8 @@ import { VoiceTranscript } from '../components/VoiceTranscript';
 import { PersonName, Avatar } from '../components/PersonSheet';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Bell, Pin, Trash2, ArrowLeft, Pencil } from 'lucide-react';
+import { Bell, Pin, Trash2, ArrowLeft, Pencil, Megaphone } from 'lucide-react';
+import { NotificationList } from '../components/NotificationDrawer';
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import type { Notification, Event } from '../lib/types';
@@ -23,7 +24,7 @@ export function UpdatesScreen() {
   const { eventId } = useParams<{ eventId: string }>();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { t, pick } = useLanguage();
+  const { t } = useLanguage();
   const [tab, setTab] = useState<'notifications' | 'announcements'>('announcements');
   const [newAnnouncement, setNewAnnouncement] = useState('');
   const [annAttachments, setAnnAttachments] = useState<Attachment[]>([]);
@@ -31,10 +32,9 @@ export function UpdatesScreen() {
   const [editText, setEditText] = useState('');
 
   const { data: event } = useQuery({ queryKey: ['event', eventId], queryFn: () => api.get<Event>(`/events/${eventId}`) });
-  const { data: notifications = [], refetch: refetchNotifs } = useQuery({ queryKey: ['notifications'], queryFn: () => api.get<Notification[]>('/notifications'), refetchInterval: 20000 });
+  const { data: notifications = [] } = useQuery({ queryKey: ['notifications'], queryFn: () => api.get<Notification[]>('/notifications'), refetchInterval: 20000 });
   const { data: announcements = [], refetch: refetchAnn } = useQuery({ queryKey: ['announcements', eventId], queryFn: () => api.get<Notification[]>(`/events/${eventId}/announcements`) });
 
-  const readMutation = useMutation({ mutationFn: (id: string) => api.post(`/notifications/${id}/read`), onSuccess: () => refetchNotifs() });
   const pinMutation = useMutation({ mutationFn: (id: string) => api.post(`/events/${eventId}/announcements/${id}/pin`), onSuccess: () => refetchAnn() });
   const deleteMutation = useMutation({ mutationFn: (id: string) => api.delete(`/events/${eventId}/announcements/${id}`), onSuccess: () => refetchAnn() });
 
@@ -56,7 +56,7 @@ export function UpdatesScreen() {
   const isAdmin = event?.role === 'creator' || event?.role === 'admin';
   // After the event ends, announcements stay readable but can't be changed
   const ended = event?.status === 'ended';
-  const eventNotifs = notifications.filter((n) => n.eventId === eventId);
+  const eventNotifs = notifications.filter((n) => !n.eventId || n.eventId === eventId);
   const unread = eventNotifs.filter((n) => !n.read).length;
 
   return (
@@ -69,7 +69,8 @@ export function UpdatesScreen() {
         </div>
       </div>
 
-      <div className="bg-white border-b border-gray-200">
+      {/* Phones: two tabs. Wider screens: announcements and notifications side by side. */}
+      <div className="bg-white border-b border-gray-200 lg:hidden">
         <div className="flex">
           {(['announcements', 'notifications'] as const).map((k) => (
             <button key={k} onClick={() => setTab(k)}
@@ -80,8 +81,9 @@ export function UpdatesScreen() {
         </div>
       </div>
 
-      <div className="px-4 py-5 space-y-3 max-w-2xl mx-auto">
-        {tab === 'announcements' && (<>
+      <div className="px-4 py-5 max-w-2xl lg:max-w-6xl mx-auto lg:grid lg:grid-cols-[minmax(0,1fr)_380px] lg:gap-6 lg:items-start">
+        <div className={`space-y-3 ${tab === 'announcements' ? '' : 'hidden'} lg:block`}>
+          <h2 className="hidden lg:flex section-title items-center gap-1.5"><Megaphone size={13} /> {t('announcements')}</h2>
           {ended ? (
             <p className="text-sm bg-purple-50 border border-purple-200 text-purple-800 rounded-xl px-3 py-2">🏁 The event has ended — announcements are kept for the record but can't be added or changed.</p>
           ) : (
@@ -150,26 +152,15 @@ export function UpdatesScreen() {
             );
           })}
           {announcements.length === 0 && <div className="text-center py-8 text-gray-400">No announcements yet</div>}
-        </>)}
 
-        {tab === 'notifications' && (<>
-          {eventNotifs.map((n) => (
-            <button key={n.updateId} onClick={() => {
-              if (!n.read) readMutation.mutate(n.updateId);
-              const taskId = n.metadata?.taskId as string | undefined;
-              if (n.type === 'EVENT_ENDED') navigate(`/events/${eventId}/summary`);
-              else if (taskId) navigate(`/tasks/${taskId}`);
-            }}
-              className={`w-full text-left bg-white rounded-xl p-4 flex items-start gap-3 ${!n.read ? 'border-l-4 border-indigo-500' : ''}`}>
-              <Bell size={16} className={`mt-0.5 flex-shrink-0 ${!n.read ? 'text-indigo-500' : 'text-gray-400'}`} />
-              <div>
-                <p className={`text-sm ${!n.read ? 'font-medium text-gray-900' : 'text-gray-600'}`}>{pick(n.message || n.text, n.displayMessage).text}</p>
-                <p className="text-xs text-gray-400 mt-0.5">{formatDistanceToNow(new Date(n.createdAt), { addSuffix: true })}</p>
-              </div>
-            </button>
-          ))}
-          {eventNotifs.length === 0 && <div className="text-center py-8 text-gray-400">No notifications</div>}
-        </>)}
+        </div>
+
+        <aside className={`${tab === 'notifications' ? '' : 'hidden'} lg:block lg:sticky lg:top-4 lg:bg-white lg:rounded-2xl lg:shadow-sm lg:border lg:border-gray-100 lg:p-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto`}>
+          <h2 className="hidden lg:flex section-title items-center gap-1.5 mb-3"><Bell size={13} /> {t('notifications')}
+            {unread > 0 && <span className="ml-1 bg-red-500 text-white text-[10px] rounded-full px-1.5 normal-case">{unread} new</span>}
+          </h2>
+          <NotificationList eventId={eventId} compact />
+        </aside>
       </div>
 
       <BottomNav eventId={eventId!} active="updates" />

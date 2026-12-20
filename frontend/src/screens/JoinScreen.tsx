@@ -96,8 +96,18 @@ export function JoinScreen() {
           <div className="text-sm text-center bg-amber-50 text-amber-800 rounded-xl p-3">
             ⏳ Your request is waiting for an admin to approve it. We'll notify you.
           </div>
+        ) : preview.memberStatus === 'invited' ? (
+          <>
+            <p className="text-sm text-gray-600 text-center">You've been invited — joining accepts the invite.</p>
+            <button onClick={() => joinMutation.mutate()} disabled={joinMutation.isPending} className="btn-festive w-full">
+              {joinMutation.isPending ? 'Joining…' : 'Accept & join'}
+            </button>
+          </>
         ) : (
           <>
+            {(preview.memberStatus === 'removed' || preview.memberStatus === 'left') && (
+              <p className="text-xs text-center text-gray-500">You were in this event before — an admin will need to approve you again.</p>
+            )}
             <p className="text-sm text-gray-600 text-center">
               Tap below to ask to join. An admin checks your name and approves you — you'll get a notification.
             </p>

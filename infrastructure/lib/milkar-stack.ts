@@ -242,14 +242,16 @@ export class MilkarStack extends cdk.Stack {
         'translate:TranslateText',
         'transcribe:StartTranscriptionJob', 'transcribe:GetTranscriptionJob',
         'polly:SynthesizeSpeech',
-        'rekognition:DetectFaces',
+        'rekognition:DetectFaces', 'rekognition:DetectModerationLabels', // proof faces + unsafe-image check
         'textract:AnalyzeExpense', // receipt totals (SCP-denied on the Free plan; code falls back)
         'bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream',
       ],
       resources: ['*'],
     }));
     lambdaRole.addToPolicy(new iam.PolicyStatement({
-      actions: ['sns:Publish', 'ses:SendEmail', 'ses:SendRawEmail'],
+      // GetEmailAddressInsights = SES email validation (checks an invitee's
+      // address is real before we email it; the code falls back to DNS MX)
+      actions: ['sns:Publish', 'ses:SendEmail', 'ses:SendRawEmail', 'ses:GetEmailAddressInsights'],
       resources: ['*'],
     }));
     lambdaRole.addToPolicy(new iam.PolicyStatement({
@@ -276,6 +278,8 @@ export class MilkarStack extends cdk.Stack {
       REGION: this.region,
       NOTIFICATIONS_TOPIC_ARN: notificationsTopic.topicArn,
       SES_FROM_EMAIL: this.node.tryGetContext('sesFromEmail') || 'noreply@example.com',
+      // Links in emails point here (cdk deploy -c appUrl=...)
+      APP_URL: this.node.tryGetContext('appUrl') || 'https://main.d4dnlouhizx2x.amplifyapp.com',
       // Optional: contact email for the free MyMemory translation API, which
       // raises its daily quota from 5k to 50k chars (cdk deploy -c myMemoryEmail=...)
       MYMEMORY_EMAIL: this.node.tryGetContext('myMemoryEmail') || '',
@@ -543,6 +547,9 @@ export class MilkarStack extends cdk.Stack {
     addRoute(apigwv2.HttpMethod.POST,   '/events/{eventId}/join',                          eventsFn);
     addRoute(apigwv2.HttpMethod.POST,   '/events/{eventId}/invite',                        eventsFn);
     addRoute(apigwv2.HttpMethod.DELETE, '/events/{eventId}/invite',                        eventsFn);
+    addRoute(apigwv2.HttpMethod.POST,   '/events/{eventId}/invite/check',                  eventsFn);
+    addRoute(apigwv2.HttpMethod.POST,   '/events/{eventId}/invite/accept',                 eventsFn);
+    addRoute(apigwv2.HttpMethod.POST,   '/events/{eventId}/invite/decline',                eventsFn);
     addRoute(apigwv2.HttpMethod.GET,    '/events/join/{inviteCode}',                       eventsFn);
     addRoute(apigwv2.HttpMethod.GET,    '/events/{eventId}/members',                       eventsFn);
     addRoute(apigwv2.HttpMethod.POST,   '/events/{eventId}/members/{userId}/approve',      eventsFn);
@@ -578,6 +585,7 @@ export class MilkarStack extends cdk.Stack {
     // MediaPreview 404s and shows "Could not load".
     addRoute(apigwv2.HttpMethod.GET,    '/media/presign',             mediaFn);
     addRoute(apigwv2.HttpMethod.POST,   '/media/process',             mediaFn);
+    addRoute(apigwv2.HttpMethod.POST,   '/media/check',               mediaFn);
 
     // Voice
     addRoute(apigwv2.HttpMethod.POST,   '/voice/transcribe',          voiceFn);

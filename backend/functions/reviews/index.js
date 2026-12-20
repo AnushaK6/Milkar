@@ -21,7 +21,7 @@ exports.handler = async (event) => {
   const checkReviewer = async () => {
     if (task.createdBy === userId) return;
     const member = await db.get(process.env.MEMBERS_TABLE, { eventId, userId });
-    if (!['creator', 'admin'].includes(member.Item?.role)) throw { code: 403, msg: 'Only the task poster or admins can review' };
+    if (member.Item?.status !== 'approved' || !['creator', 'admin'].includes(member.Item?.role)) throw { code: 403, msg: 'Only the task poster or admins can review' };
   };
 
   try {

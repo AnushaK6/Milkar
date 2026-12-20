@@ -18,7 +18,13 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 | ✅ | Phone visible to admins + people on the same task | `GET /events/{id}/members` shows the phone if it's you, you're an admin, visibility = all, or you share a task (unless visibility = none) |
 | ✅ | Sign-up says who can see the phone | Visibility picker on sign-up and profile |
 | ✅ | Invite while creating an event | Step 2 of Create event is the full invite panel: email invites, WhatsApp, share sheet, link and code |
-| ✅ | Join by invite link or code → admin approves | `/join/:code`. The pending code survives sign-up. "Waiting for approval" banner; admins notified |
+| ✅ | Email invites need consent | **Round 5:** people who already have an account get an *invite* (in-app + email), shown under "Invitations" on Home; they join only if they accept. Press Enter to send; Undo withdraws it. The "no Milkar account" prompt only appears for addresses with no account |
+| ✅ | Email address checks | **Round 5:** SES email validation (`GetEmailAddressInsights`) rejects bad syntax and domains that take no mail, and warns on throwaway inboxes. Falls back to a DNS MX lookup, then a format check |
+| ✅ | Join by invite link or code → admin approves | `/join/:code`. The pending code survives sign-up. Admins notified |
+| ✅ | Outsiders can't see inside an event | **Round 5:** only `approved` members get tasks, people, money, announcements, media or the invite code (server 403). Pending/invited users see a public card (name, dates, place, description) with Accept/Decline or "waiting for approval" |
+| ✅ | Join requests handled inline | **Round 5:** "Asking to join" with Approve / Decline sits above the member list. Open invites are listed below it with Withdraw |
+| ✅ | Removal / leaving keeps history | **Round 5:** member rows become `removed` / `left` instead of being deleted, so tasks, comments and expenses keep their name. Open claims are released (poster told). Admins are notified; the removed person is too. Rejoining goes back through approval |
+| ✅ | Removal rules | **Round 5:** nobody can remove the creator; only the creator removes or demotes admins; admins remove members; anyone except the creator can leave |
 | ✅ | Roles per event in DynamoDB (Members table), not Cognito groups | |
 | ✅ | Someone can be in many events at once | Home lists every event |
 | ✅ | Creator/Admin/Member permissions table | Enforced server-side in events/tasks/notifications Lambdas |
@@ -101,6 +107,8 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 | ✅ | Edits inform affected people | |
 | ✅ | Event data expires automatically after the event | Tasks, announcements and notifications get a DynamoDB `ttl` (event date + 180 days). S3 `events/` objects (photos, receipts, voice, read-aloud audio) expire after 180 days |
 | ✅ | Profiles stay until deleted | |
+| ✅ | Input checks | **Round 5:** the same rules run in the browser (instant message) and in the Lambdas: names/titles, lengths, end date ≥ start, deadline not in the past, people 1–50, amounts > 0 and ≤ ₹10 lakh, phone 7–15 digits (sent to Cognito as E.164), allowed upload types, 15 MB max |
+| ✅ | Unsafe image check | **Round 5:** Rekognition `DetectModerationLabels` checks every uploaded picture; explicit/violent/hate images are deleted and the user is told. If Rekognition is unavailable, the upload goes through |
 | ✅ | Ended events are read-only | **Round 3:** server returns 403 for any change to tasks, comments, reviews, announcements and members once ended. UI hides those controls. Money can still be settled |
 
 ## 8. Expenses
@@ -148,7 +156,7 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 | ✅ | Cognito, API Gateway (JWT authoriser) + Lambda, DynamoDB tables | Extra table: Expenses |
 | ✅ | Step Functions lifecycle + scheduler | |
 | 🟡 | EventBridge Scheduler for timers | Check that per-task schedules are created, not just the state machine waits |
-| ✅ | SNS / SES notifications | |
+| 🟡 | SNS / SES notifications | SES works, but the account is still in the **SES sandbox** (only verified recipients, 200/day), and mail is sent from a verified `@gmail.com` address with no DKIM for SES. Gmail-hosted inboxes often put that in Spam. To fix: verify a domain identity with DKIM, send from it, and request production access |
 | 🟡 | Transcribe / Translate / Polly | Polly works. The other two are blocked on the Free plan, and fallbacks are in place |
 | ✅ | S3 presigned uploads, Rekognition, lifecycle expiry | |
 | 🟡 | IaC with SAM | Built with **CDK** instead (one-command deploy, same intent) |
@@ -158,8 +166,9 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 
 ## Shortest path to "everything green"
 
-1. **Face-flag clear:** add an "OK to show" button for poster/admins that sets `photoFlagged=false`.
-2. **Delete event** button for the creator in event settings.
-3. **Summarise** button on long task descriptions, and an **Ask Milkar** chat sheet on the board. Both should work once Bedrock is unblocked; add a rule-based fallback for the chat (e.g. "what's late?", "what am I on?").
-4. **Google IdP** on the user pool.
-5. Ask AWS to lift the SCP / finish verification. Translate, Transcribe, Textract and Bedrock then switch on automatically, because every path is already in the code.
+1. **Email delivery:** verify a domain in SES (DKIM + SPF), switch `sesFromEmail` to an address on it, and request production access.
+2. **Face-flag clear:** add an "OK to show" button for poster/admins that sets `photoFlagged=false`.
+3. **Delete event** button for the creator in event settings.
+4. **Summarise** button on long task descriptions, and an **Ask Milkar** chat sheet on the board. Both should work once Bedrock is unblocked; add a rule-based fallback for the chat (e.g. "what's late?", "what am I on?").
+5. **Google IdP** on the user pool.
+6. Ask AWS to lift the SCP / finish verification. Translate, Transcribe, Textract and Bedrock then switch on automatically, because every path is already in the code.

@@ -3,6 +3,7 @@ import { useMutation } from '@tanstack/react-query';
 import { CheckCircle, XCircle, AlertTriangle, Receipt, HandCoins, ChevronDown, ChevronUp, Pencil, IndianRupee } from 'lucide-react';
 import { format } from 'date-fns';
 import toast from 'react-hot-toast';
+import { amountError, MAX_AMOUNT } from '../lib/validate';
 import { api } from '../lib/api';
 import type { Expense } from '../lib/types';
 import { AttachmentPicker, type Attachment } from './AttachmentPicker';
@@ -216,7 +217,8 @@ function AmountInput({ value, onChange, placeholder }: { value: string; onChange
   return (
     <div className="relative">
       <IndianRupee size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-      <input className="input !pl-8" type="number" inputMode="decimal" min={0} placeholder={placeholder} value={value} onChange={(x) => onChange(x.target.value)} />
+      <input className="input !pl-8" type="number" inputMode="decimal" min={0} max={MAX_AMOUNT} placeholder={placeholder} value={value} onChange={(x) => onChange(x.target.value)} />
+      {value !== '' && amountError(value, { allowZero: true }) && <p className="text-xs text-red-600 mt-1">{amountError(value, { allowZero: true })}</p>}
     </div>
   );
 }

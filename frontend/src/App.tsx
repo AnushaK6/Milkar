@@ -6,6 +6,7 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { LanguageProvider } from './contexts/LanguageContext';
 import { AutoTranslate } from './components/AutoTranslate';
 import { PersonSheetProvider } from './components/PersonSheet';
+import { EventGate } from './components/EventGate';
 import { AuthScreen } from './screens/AuthScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { EventScreen } from './screens/EventScreen';
@@ -57,11 +58,11 @@ function AppRoutes() {
     <Routes>
       <Route path="/" element={<HomeScreen />} />
       <Route path="/join/:code" element={<JoinScreen />} />
-      <Route path="/events/:eventId" element={<EventScreen />} />
-      <Route path="/events/:eventId/summary" element={<EventSummaryScreen />} />
-      <Route path="/events/:eventId/updates" element={<UpdatesScreen />} />
-      <Route path="/events/:eventId/people" element={<PeopleScreen />} />
-      <Route path="/events/:eventId/money" element={<MoneyScreen />} />
+      <Route path="/events/:eventId" element={<EventGate><EventScreen /></EventGate>} />
+      <Route path="/events/:eventId/summary" element={<EventGate><EventSummaryScreen /></EventGate>} />
+      <Route path="/events/:eventId/updates" element={<EventGate><UpdatesScreen /></EventGate>} />
+      <Route path="/events/:eventId/people" element={<EventGate><PeopleScreen /></EventGate>} />
+      <Route path="/events/:eventId/money" element={<EventGate><MoneyScreen /></EventGate>} />
       <Route path="/tasks/:taskId" element={<TaskDetailScreen />} />
       <Route path="/profile" element={<ProfileScreen />} />
       <Route path="*" element={<Navigate to="/" />} />

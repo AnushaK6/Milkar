@@ -2,8 +2,9 @@ import { themeStyle } from '../lib/themes';
 import { PersonName, Avatar } from '../components/PersonSheet';
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Phone, Shield, UserMinus, ChevronDown, UserCheck, Share2, UserPlus } from 'lucide-react';
+import { useQuery, useMutation } from '@tanstack/react-query';
+import { formatDistanceToNow } from 'date-fns';
+import { ArrowLeft, Phone, Shield, ShieldOff, UserMinus, MoreVertical, UserCheck, Share2, UserPlus, X, LogOut, Mail, Undo2, Info } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import type { Member, Event } from '../lib/types';
@@ -11,13 +12,22 @@ import { BottomNav } from '../components/BottomNav';
 import { InviteModal } from '../components/InviteModal';
 import toast from 'react-hot-toast';
 
+const ago = (d?: string) => { try { return d ? formatDistanceToNow(new Date(d), { addSuffix: true }) : ''; } catch { return ''; } };
+
+// Who can do what (enforced by the server too):
+//  · nobody can remove the creator
+//  · admins approve, decline and remove members, and can make members admins
+//  · only the creator can demote or remove an admin
+//  · anyone but the creator can leave
+//  · removed / left people stay on record so their past work keeps a name
 export function PeopleScreen() {
   const { eventId } = useParams<{ eventId: string }>();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const queryClient = useQueryClient();
-  void queryClient;
-  const [tab, setTab] = useState<'members' | 'pending'>('members');
+  const [menuFor, setMenuFor] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<{ kind: 'remove' | 'leave'; member: Member } | null>(null);
+  const [showInvite, setShowInvite] = useState(false);
+  const [showFormer, setShowFormer] = useState(false);
 
   const { data: event } = useQuery({
     queryKey: ['event', eventId],
@@ -33,143 +43,200 @@ export function PeopleScreen() {
   // Membership is frozen once the event ends
   const isAdmin = !ended && (event?.role === 'creator' || event?.role === 'admin');
   const isCreator = event?.role === 'creator';
-  const [showInvite, setShowInvite] = useState(false);
   const inviteLink = event ? `${window.location.origin}/#/join/${event.inviteCode}` : '';
+  const me = user?.userId;
 
-  const approveMutation = useMutation({
-    mutationFn: (uid: string) => api.post(`/events/${eventId}/members/${uid}/approve`),
-    onSuccess: () => { toast.success('Member approved'); refetch(); },
+  const act = <T,>(fn: (uid: string) => Promise<T>, msg: string) => ({
+    mutationFn: fn,
+    onSuccess: () => { toast.success(msg); setMenuFor(null); setConfirm(null); refetch(); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  const approve = useMutation(act((uid) => api.post(`/events/${eventId}/members/${uid}/approve`), 'Approved — they can see everything now'));
+  const decline = useMutation(act((uid) => api.delete(`/events/${eventId}/members/${uid}`), 'Request declined'));
+  const withdraw = useMutation(act((uid) => api.delete(`/events/${eventId}/members/${uid}`), 'Invite withdrawn'));
+  const remove = useMutation(act((uid) => api.delete(`/events/${eventId}/members/${uid}`), 'Removed — their past work stays on record'));
+  const promote = useMutation(act((uid) => api.post(`/events/${eventId}/members/${uid}/promote`), 'Now an admin'));
+  const demote = useMutation(act((uid) => api.post(`/events/${eventId}/members/${uid}/demote`), 'Now a member'));
+  const leave = useMutation({
+    mutationFn: () => api.delete(`/events/${eventId}/members/${me}`),
+    onSuccess: () => { toast('You left the event'); navigate('/'); },
+    onError: (e: Error) => toast.error(e.message),
   });
 
-  const removeMutation = useMutation({
-    mutationFn: (uid: string) => api.delete(`/events/${eventId}/members/${uid}`),
-    onSuccess: () => { toast.success('Member removed'); refetch(); },
-  });
-
-  const promoteMutation = useMutation({
-    mutationFn: (uid: string) => api.post(`/events/${eventId}/members/${uid}/promote`),
-    onSuccess: () => { toast.success('Promoted to admin'); refetch(); },
-  });
-
-  const demoteMutation = useMutation({
-    mutationFn: (uid: string) => api.post(`/events/${eventId}/members/${uid}/demote`),
-    onSuccess: () => { toast.success('Demoted to member'); refetch(); },
-  });
-
-  const approved = members.filter((m) => m.status === 'approved');
+  const rank = { creator: 0, admin: 1, member: 2 } as const;
+  const approved = members.filter((m) => m.status === 'approved').sort((a, b) => rank[a.role] - rank[b.role] || (a.name || '').localeCompare(b.name || ''));
   const pending = members.filter((m) => m.status === 'pending');
+  const invited = members.filter((m) => m.status === 'invited');
+  const former = members.filter((m) => m.status === 'removed' || m.status === 'left');
+
+  const canRemove = (m: Member) => isAdmin && m.userId !== me && m.role !== 'creator' && (m.role === 'member' || isCreator);
+  const hasMenu = (m: Member) => m.userId !== me && isAdmin && (canRemove(m) || m.role === 'member' || (isCreator && m.role === 'admin'));
 
   const roleBadge = { creator: 'bg-purple-100 text-purple-700', admin: 'bg-blue-100 text-blue-700', member: 'bg-gray-100 text-gray-500' };
 
   return (
-    <div className="min-h-screen bg-gray-50 pb-20">
+    <div className="min-h-screen bg-gray-50 pb-24">
       <div className="festive-header px-4 pt-12 pb-6" style={themeStyle(event?.theme)}>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 max-w-2xl mx-auto">
           <button onClick={() => navigate(`/events/${eventId}`)} className="p-2 glass-chip"><ArrowLeft size={18} /></button>
           <h1 className="text-lg font-bold flex-1">People</h1>
-          <span className="text-white/80 text-sm">({approved.length} members)</span>
-          {!ended && <button
-            onClick={() => setShowInvite(true)}
-            className="p-2 glass-chip"
-            title="Invite / share"
-          >
-            <UserPlus size={16} />
-          </button>}
-          <button
-            onClick={() => { navigator.clipboard.writeText(`${event?.inviteCode || ''} — ${inviteLink}`); toast.success('Invite code + link copied'); }}
-            className="p-2 glass-chip"
-            title="Copy invite code/link"
-          >
-            <Share2 size={16} />
-          </button>
+          <span className="text-white/80 text-sm">{approved.length} member{approved.length === 1 ? '' : 's'}</span>
+          {isAdmin && <button onClick={() => setShowInvite(true)} className="p-2 glass-chip" title="Invite people"><UserPlus size={16} /></button>}
+          {!ended && (
+            <button
+              onClick={() => { navigator.clipboard.writeText(`${event?.inviteCode || ''} — ${inviteLink}`); toast.success('Invite code + link copied'); }}
+              className="p-2 glass-chip" title="Copy invite code/link"><Share2 size={16} /></button>
+          )}
         </div>
       </div>
 
-      {isAdmin && pending.length > 0 && (
-        <div className="bg-white border-b border-gray-200">
-          <div className="flex">
-            {(['members', 'pending'] as const).map((t) => (
-              <button
-                key={t}
-                onClick={() => setTab(t)}
-                className={`flex-1 py-3 text-sm font-medium border-b-2 capitalize ${tab === t ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-gray-500'}`}
-              >
-                {t === 'pending' ? `Pending (${pending.length})` : 'Members'}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
       <div className="px-4 py-5 space-y-3 max-w-2xl mx-auto">
-        {tab === 'pending' && isAdmin && (
-          <>
+        {/* Join requests: right here, above the list, for admins */}
+        {isAdmin && pending.length > 0 && (
+          <section className="rounded-2xl border-2 border-amber-200 bg-amber-50/70 p-3 space-y-2">
+            <p className="section-title !text-amber-800 px-1">Asking to join ({pending.length})</p>
             {pending.map((m) => (
-              <div key={m.userId} className="card p-4 flex items-center justify-between">
-                <div>
-                  <PersonName userId={m.userId} name={m.name} eventId={eventId} className="font-medium text-gray-900" />
-                  <p className="text-sm text-gray-500">{m.email}</p>
+              <div key={m.userId} className="bg-white rounded-xl p-3 flex items-center gap-3 shadow-sm">
+                <Avatar userId={m.userId} name={m.name} size={36} ring={false} />
+                <div className="flex-1 min-w-0">
+                  <PersonName userId={m.userId} name={m.name} eventId={eventId} className="text-gray-900" />
+                  <p className="text-xs text-gray-500 truncate">{m.email}{m.requestedAt ? ` · ${ago(m.requestedAt)}` : ''}{m.leftAt ? ' · was in this event before' : ''}</p>
                 </div>
-                <button
-                  onClick={() => approveMutation.mutate(m.userId)}
-                  className="bg-green-600 text-white text-sm px-4 py-2 rounded-lg flex items-center gap-1"
-                >
-                  <UserCheck size={14} /> Approve
-                </button>
+                <button onClick={() => decline.mutate(m.userId)} disabled={decline.isPending}
+                  className="p-2 rounded-full text-gray-500 hover:bg-gray-100" title="Decline" aria-label={`Decline ${m.name}`}><X size={16} /></button>
+                <button onClick={() => approve.mutate(m.userId)} disabled={approve.isPending}
+                  className="bg-green-600 text-white text-sm px-3 py-2 rounded-xl flex items-center gap-1 font-semibold"><UserCheck size={14} /> Approve</button>
               </div>
             ))}
-          </>
+          </section>
         )}
 
-        {tab === 'members' && approved.map((m) => (
+        {approved.map((m) => (
           <div key={m.userId} className="card p-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-3 min-w-0">
                 <Avatar userId={m.userId} name={m.name} size={40} ring={false} />
-                <div>
-                  <div className="flex items-center gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <PersonName userId={m.userId} name={m.name} eventId={eventId} className="font-medium text-gray-900" />
-                    <span className={`text-xs px-1.5 py-0.5 rounded-full ${roleBadge[m.role]}`}>{m.role}</span>
-                    {m.userId === user?.userId && <span className="text-xs text-gray-400">(you)</span>}
+                    <span className={`text-xs px-1.5 py-0.5 rounded-full capitalize ${roleBadge[m.role]}`}>{m.role}</span>
+                    {m.userId === me && <span className="text-xs text-gray-400">(you)</span>}
                   </div>
-                  {m.preferredLanguage && (
-                    <p className="text-xs text-gray-400">{m.preferredLanguage}</p>
-                  )}
+                  {m.preferredLanguage && <p className="text-xs text-gray-400">{m.preferredLanguage}</p>}
                 </div>
               </div>
-              <div className="flex items-center gap-1">
-                {m.phone && (
-                  <a href={`tel:${m.phone}`} className="p-2 bg-green-100 rounded-full">
-                    <Phone size={14} className="text-green-600" />
-                  </a>
+              <div className="flex items-center gap-1 relative">
+                {m.phone && m.userId !== me && (
+                  <a href={`tel:${m.phone}`} className="p-2 bg-green-100 rounded-full" title={`Call ${m.name}`}><Phone size={14} className="text-green-600" /></a>
                 )}
-                {isAdmin && m.userId !== user?.userId && (
-                  <div className="relative group">
-                    <button className="p-2 hover:bg-gray-100 rounded-full">
-                      <ChevronDown size={14} className="text-gray-500" />
+                {m.userId === me && m.role !== 'creator' && !ended && (
+                  <button onClick={() => setConfirm({ kind: 'leave', member: m })} className="text-xs text-gray-500 hover:text-red-600 flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-red-50">
+                    <LogOut size={13} /> Leave
+                  </button>
+                )}
+                {hasMenu(m) && (
+                  <>
+                    <button onClick={() => setMenuFor(menuFor === m.userId ? null : m.userId)} className="p-2 hover:bg-gray-100 rounded-full" aria-label={`Options for ${m.name}`}>
+                      <MoreVertical size={16} className="text-gray-500" />
                     </button>
-                    <div className="absolute right-0 mt-1 bg-white border border-gray-200 rounded-xl shadow-lg z-10 w-44 hidden group-focus-within:block">
-                      {isAdmin && m.role === 'member' && (
-                        <button onClick={() => promoteMutation.mutate(m.userId)} className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2">
-                          <Shield size={14} /> Promote to admin
-                        </button>
-                      )}
-                      {isCreator && m.role === 'admin' && (
-                        <button onClick={() => demoteMutation.mutate(m.userId)} className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-50">
-                          Demote to member
-                        </button>
-                      )}
-                      <button onClick={() => removeMutation.mutate(m.userId)} className="w-full text-left px-4 py-2 text-sm text-red-600 hover:bg-red-50 flex items-center gap-2">
-                        <UserMinus size={14} /> Remove
-                      </button>
-                    </div>
-                  </div>
+                    {menuFor === m.userId && (
+                      <>
+                        <div className="fixed inset-0 z-10" onClick={() => setMenuFor(null)} />
+                        <div className="absolute right-0 top-10 bg-white border border-gray-200 rounded-xl shadow-lg z-20 w-52 py-1 animate-fade-up">
+                          {m.role === 'member' && (
+                            <button onClick={() => promote.mutate(m.userId)} className="w-full text-left px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"><Shield size={14} /> Make admin</button>
+                          )}
+                          {isCreator && m.role === 'admin' && (
+                            <button onClick={() => demote.mutate(m.userId)} className="w-full text-left px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"><ShieldOff size={14} /> Make member</button>
+                          )}
+                          {canRemove(m) ? (
+                            <button onClick={() => { setMenuFor(null); setConfirm({ kind: 'remove', member: m }); }} className="w-full text-left px-4 py-2.5 text-sm text-red-600 hover:bg-red-50 flex items-center gap-2"><UserMinus size={14} /> Remove from event</button>
+                          ) : m.role === 'admin' && (
+                            <p className="px-4 py-2 text-xs text-gray-400 flex gap-1.5"><Info size={13} className="flex-shrink-0 mt-px" /> Only the creator can remove an admin</p>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </>
                 )}
               </div>
             </div>
           </div>
         ))}
+
+        {/* Open invites (admins): withdraw any of them */}
+        {isAdmin && invited.length > 0 && (
+          <section className="pt-2">
+            <p className="section-title mb-2 px-1">Invited, not answered yet ({invited.length})</p>
+            <div className="space-y-2">
+              {invited.map((m) => (
+                <div key={m.userId} className="bg-white/70 border border-dashed border-gray-300 rounded-xl p-3 flex items-center gap-3">
+                  <span className="w-9 h-9 rounded-full bg-indigo-50 text-indigo-500 flex items-center justify-center"><Mail size={16} /></span>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium text-gray-800 truncate">{m.name || m.email}</p>
+                    <p className="text-xs text-gray-500 truncate">{m.invitedByName ? `by ${m.invitedByName} ` : ''}{ago(m.invitedAt)}</p>
+                  </div>
+                  <button onClick={() => withdraw.mutate(m.userId)} disabled={withdraw.isPending}
+                    className="text-xs font-semibold text-indigo-600 flex items-center gap-1 px-2 py-1.5 rounded-lg hover:bg-indigo-50"><Undo2 size={13} /> Withdraw</button>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {former.length > 0 && (
+          <section className="pt-2">
+            <button onClick={() => setShowFormer((v) => !v)} className="section-title px-1">
+              {showFormer ? '▾' : '▸'} No longer in the event ({former.length})
+            </button>
+            {showFormer && (
+              <div className="space-y-2 mt-2">
+                {former.map((m) => (
+                  <div key={m.userId} className="bg-white/60 rounded-xl p-3 flex items-center gap-3 opacity-80">
+                    <Avatar userId={m.userId} name={m.name} size={32} ring={false} />
+                    <div className="flex-1 min-w-0">
+                      <PersonName userId={m.userId} name={m.name} eventId={eventId} className="text-gray-700 text-sm" />
+                      <p className="text-xs text-gray-400">{m.status === 'left' ? 'Left' : 'Removed'} {ago(m.leftAt)} · their tasks and updates are kept</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
       </div>
+
+      {confirm && (
+        <div className="sheet-backdrop" onClick={() => setConfirm(null)}>
+          <div className="sheet p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-handle" />
+            {confirm.kind === 'remove' ? (
+              <>
+                <h2 className="text-lg font-bold">Remove {confirm.member.name}?</h2>
+                <ul className="text-sm text-gray-600 space-y-1.5 list-disc pl-5">
+                  <li>They lose access to this event straight away.</li>
+                  <li>Tasks they posted, finished work, comments and expenses stay — with their name.</li>
+                  <li>Spots they'd taken on unfinished tasks open up again.</li>
+                  <li>They and the other admins are notified.</li>
+                </ul>
+                <div className="flex gap-2">
+                  <button onClick={() => setConfirm(null)} className="btn-ghost flex-1">Cancel</button>
+                  <button onClick={() => remove.mutate(confirm.member.userId)} disabled={remove.isPending} className="flex-1 bg-red-600 text-white rounded-xl py-2.5 font-semibold">Remove</button>
+                </div>
+              </>
+            ) : (
+              <>
+                <h2 className="text-lg font-bold">Leave {event?.name}?</h2>
+                <p className="text-sm text-gray-600">Your past work stays on record. Spots you'd taken on unfinished tasks open up, and the organisers are told. You can ask to rejoin later with the invite link.</p>
+                <div className="flex gap-2">
+                  <button onClick={() => setConfirm(null)} className="btn-ghost flex-1">Stay</button>
+                  <button onClick={() => leave.mutate()} disabled={leave.isPending} className="flex-1 bg-red-600 text-white rounded-xl py-2.5 font-semibold">Leave event</button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       <BottomNav eventId={eventId!} active="people" />
 

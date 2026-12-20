@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
-import { X, Copy, MailPlus, Link2, Check, AlertTriangle, Trash2, MessageCircle, Share2, Send } from 'lucide-react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { X, Copy, MailPlus, Link2, Check, AlertTriangle, MessageCircle, Share2, Send, Undo2, Loader2, UserCheck, Mail } from 'lucide-react';
 import { api } from '../lib/api';
 import toast from 'react-hot-toast';
 import type { Event } from '../lib/types';
@@ -11,19 +11,32 @@ interface Props {
   onMembersChanged?: () => void;
 }
 
-type InviteStatus = 'added' | 'sent' | 'failed';
+// What the server did with each address (see POST /events/:id/invite)
+type InviteStatus = 'invited' | 'emailed' | 'approved' | 'already_member' | 'self' | 'invalid' | 'failed';
 
 interface InviteResult {
   email: string;
   status: InviteStatus;
+  hasAccount?: boolean;
+  name?: string | null;
   reason?: string | null;
+  warning?: string | null;
+  emailed?: boolean;
 }
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+interface CheckResult {
+  email: string; valid: boolean; reason?: string; warning?: string | null;
+  hasAccount?: boolean; name?: string | null; memberStatus?: string | null;
+}
 
-// Manage sharing in one place: add invitees, confirm before emailing people
-// without accounts, see per-person Sent/Failed/Added status, revoke any
-// invite, and share the link/code (copy, WhatsApp, phone share sheet).
+const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]+\.[a-z]{2,}$/i;
+
+// Sharing in one place. Typing an email and pressing Enter (or Invite) checks
+// it straight away (SES email validation on the server):
+//  · has a Milkar account → the invite goes out at once (in-app + email) and
+//    they join only if they accept; Undo withdraws it
+//  · no account → we ask before emailing them an invite to Milkar itself
+//  · bad address / domain that takes no mail → told inline, nothing sent
 // Used both from the event (Share button) and right after creating an event.
 export function InviteModal({ event, onClose, onMembersChanged }: Props) {
   return (
@@ -41,59 +54,74 @@ export function InviteModal({ event, onClose, onMembersChanged }: Props) {
 }
 
 export function InvitePanel({ event, onMembersChanged }: { event: Event; onMembersChanged?: () => void }) {
+  const qc = useQueryClient();
   const [draft, setDraft] = useState('');
-  const [pending, setPending] = useState<string[]>([]);
+  const [inlineError, setInlineError] = useState<string | null>(null);
   const [results, setResults] = useState<InviteResult[]>([]);
-  const [confirmNewAccounts, setConfirmNewAccounts] = useState<string[] | null>(null);
+  // Address(es) that have no account: waiting for "yes, email them"
+  const [confirmNoAccount, setConfirmNoAccount] = useState<CheckResult[]>([]);
+  const [checking, setChecking] = useState(false);
+
+  const refresh = () => {
+    onMembersChanged?.();
+    qc.invalidateQueries({ queryKey: ['members', event.eventId] });
+    qc.invalidateQueries({ queryKey: ['event', event.eventId] });
+  };
+
+  const record = (list: InviteResult[]) =>
+    setResults((prev) => [...list, ...prev.filter((r) => !list.some((x) => x.email === r.email))]);
 
   const doInvite = useMutation({
     mutationFn: (emails: string[]) =>
-      api.post<{ invitedEmails: string[]; addedImmediately: number; delivery: Array<{ email: string; delivered: boolean; reason: string | null }> }>(
-        `/events/${event.eventId}/invite`,
-        { emails },
-      ),
+      api.post<{ results: InviteResult[] }>(`/events/${event.eventId}/invite`, { emails }),
     onSuccess: (res, emails) => {
-      const delivery = res.delivery || [];
-      const out: InviteResult[] = emails.map((email) => {
-        const d = delivery.find((x) => x.email === email);
-        if (d) return { email, status: d.delivered ? 'sent' : 'failed', reason: d.reason };
-        return { email, status: 'added' }; // no delivery entry ⇒ existing account, added now
-      });
-      setResults((prev) => [
-        ...prev.filter((r) => !emails.includes(r.email)),
-        ...out,
-      ]);
-      setPending([]);
-      setConfirmNewAccounts(null);
-      if (delivery.some((d) => !d.delivered)) {
-        toast('Some invites could not be emailed (SES sandbox) — share the code/link instead.', { icon: '⚠️' });
-      } else {
-        toast.success(`${emails.length} invite(s) processed`);
-      }
-      onMembersChanged?.();
+      const list = res.results || emails.map((email) => ({ email, status: 'emailed' as const }));
+      record(list);
+      setConfirmNoAccount((c) => c.filter((x) => !emails.includes(x.email)));
+      const failed = list.filter((r) => r.status === 'failed' || r.status === 'invalid');
+      if (failed.length) toast.error(failed[0].reason || "Couldn't send that invite");
+      refresh();
     },
     onError: (e: Error) => toast.error(e.message),
   });
 
-  const revokeMutation = useMutation({
-    mutationFn: (email: string) =>
-      api.delete(`/events/${event.eventId}/invite`, { email }),
+  const undo = useMutation({
+    mutationFn: (email: string) => api.delete(`/events/${event.eventId}/invite`, { email }),
     onSuccess: (_d, email) => {
       setResults((prev) => prev.filter((r) => r.email !== email));
-      toast.success(`Invite revoked for ${email}`);
-      onMembersChanged?.();
+      toast.success('Invite withdrawn');
+      refresh();
     },
     onError: (e: Error) => toast.error(e.message),
   });
 
-  const addPending = () => {
-    const email = draft.trim().toLowerCase();
-    if (!EMAIL_RE.test(email)) { toast.error('Enter a valid email'); return; }
-    setPending((p) => (p.includes(email) ? p : [...p, email]));
-    setDraft('');
+  // Enter / Invite: check each address, send right away to people with an
+  // account, and only ask about the ones who'd be new to Milkar.
+  const submit = async () => {
+    const emails = [...new Set(draft.split(/[\s,;]+/).map((e) => e.trim().toLowerCase()).filter(Boolean))];
+    if (!emails.length) return;
+    const bad = emails.find((e) => !EMAIL_RE.test(e));
+    if (bad) { setInlineError(`"${bad}" isn't a valid email address`); return; }
+    setInlineError(null);
+    setChecking(true);
+    try {
+      const checks = await Promise.all(emails.map((email) =>
+        api.post<CheckResult>(`/events/${event.eventId}/invite/check`, { email })
+          .catch(() => ({ email, valid: true, hasAccount: undefined } as CheckResult))));
+      const invalid = checks.filter((c) => !c.valid);
+      const already = checks.filter((c) => c.valid && c.memberStatus === 'approved');
+      const sendNow = checks.filter((c) => c.valid && c.hasAccount && c.memberStatus !== 'approved');
+      const ask = checks.filter((c) => c.valid && !c.hasAccount);
+      if (invalid.length) setInlineError(invalid.map((c) => `${c.email}: ${c.reason}`).join(' · '));
+      if (already.length) record(already.map((c) => ({ email: c.email, status: 'already_member', name: c.name, hasAccount: true })));
+      if (sendNow.length) doInvite.mutate(sendNow.map((c) => c.email));
+      if (ask.length) setConfirmNoAccount((prev) => [...prev.filter((p) => !ask.some((a) => a.email === p.email)), ...ask]);
+      if (!invalid.length) setDraft('');
+      else setDraft(invalid.map((c) => c.email).join(', '));
+    } finally {
+      setChecking(false);
+    }
   };
-
-  const sendAll = (emails: string[]) => doInvite.mutate(emails);
 
   const inviteLink = `${window.location.origin}/#/join/${event.inviteCode}`;
 
@@ -104,6 +132,9 @@ export function InvitePanel({ event, onMembersChanged }: { event: Event; onMembe
       else { await navigator.clipboard.writeText(shareText); toast.success('Invite copied'); }
     } catch { /* cancelled */ }
   };
+
+  const busy = checking || doInvite.isPending;
+  const earlier = (event.invitedEmails || []).filter((e) => !results.some((r) => r.email === e));
 
   return (
     <>
@@ -132,110 +163,93 @@ export function InvitePanel({ event, onMembersChanged }: { event: Event; onMembe
             <label className="text-xs font-medium text-gray-600 mb-1 block flex items-center gap-1">
               <MailPlus size={13} /> Invite by email
             </label>
-            <div className="flex gap-2">
+            <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (!busy) submit(); }}>
               <input
-                className="input flex-1"
-                type="email"
+                className={`input flex-1 ${inlineError ? '!border-red-300 !ring-red-100' : ''}`}
+                type="text" inputMode="email" autoComplete="email"
                 placeholder="person@example.com"
                 value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addPending(); } }}
+                onChange={(e) => { setDraft(e.target.value); setInlineError(null); }}
+                aria-invalid={!!inlineError}
               />
-              <button onClick={addPending} className="btn-primary px-5">Add</button>
-            </div>
-
-            {pending.length > 0 && (
-              <div className="mt-3 space-y-2">
-                {pending.map((email) => (
-                  <div key={email} className="flex items-center justify-between bg-gray-50 rounded-xl px-3 py-2">
-                    <span className="text-sm text-gray-700">{email}</span>
-                    <div className="flex items-center gap-3">
-                      <button
-                        onClick={() => setPending((p) => p.filter((x) => x !== email))}
-                        className="text-xs text-red-500"
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  </div>
-                ))}
-                {!confirmNewAccounts && (
-                  <button onClick={() => setConfirmNewAccounts(pending)} className="btn-primary w-full !py-2.5 text-sm">
-                    <Send size={15} /> Send {pending.length} invite{pending.length > 1 ? 's' : ''}
-                  </button>
-                )}
-              </div>
-            )}
+              <button type="submit" disabled={busy || !draft.trim()} className="btn-primary px-5 disabled:opacity-50">
+                {busy ? <Loader2 size={16} className="animate-spin" /> : <Send size={15} />} Invite
+              </button>
+            </form>
+            {inlineError
+              ? <p className="text-xs text-red-600 mt-1.5 flex items-start gap-1"><AlertTriangle size={13} className="mt-px flex-shrink-0" /> {inlineError}</p>
+              : <p className="text-[11px] text-gray-400 mt-1.5">Press Enter to send. People already on Milkar get an invite to accept; you can undo it.</p>}
           </div>
 
-          {confirmNewAccounts && (
-            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-3">
-              <p className="text-sm text-amber-800 flex items-center gap-2">
-                <AlertTriangle size={16} /> Some invitees may not have a Milkar account yet.
+          {confirmNoAccount.map((c) => (
+            <div key={c.email} className="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-3">
+              <p className="text-sm text-amber-900 flex items-start gap-2">
+                <Mail size={16} className="mt-0.5 flex-shrink-0" />
+                <span><strong>{c.email}</strong> isn't on Milkar yet. Email them an invite to sign up and join this event?</span>
               </p>
-              <p className="text-xs text-amber-700">
-                They'll get an email invite with the join code. People without accounts can't be
-                added to the event list until they sign up and join with that code (they're
-                auto-approved). Send anyway?
-              </p>
+              {c.warning && <p className="text-xs text-amber-700 flex items-center gap-1"><AlertTriangle size={12} /> {c.warning}</p>}
               <div className="flex gap-2">
-                <button onClick={() => setConfirmNewAccounts(null)} className="flex-1 border border-gray-200 text-gray-600 rounded-xl py-2 text-sm">
-                  Cancel
-                </button>
-                <button onClick={() => sendAll(confirmNewAccounts)} className="flex-1 bg-amber-600 text-white rounded-xl py-2 text-sm">
-                  Yes, send invites
-                </button>
+                <button onClick={() => setConfirmNoAccount((p) => p.filter((x) => x.email !== c.email))}
+                  className="flex-1 border border-gray-200 bg-white text-gray-600 rounded-xl py-2 text-sm">Cancel</button>
+                <button onClick={() => doInvite.mutate([c.email])} disabled={doInvite.isPending}
+                  className="flex-1 bg-amber-600 text-white rounded-xl py-2 text-sm font-semibold disabled:opacity-50">Email invite</button>
               </div>
             </div>
-          )}
-
-          {doInvite.isPending && (
-            <p className="text-sm text-gray-400 text-center">Sending invites…</p>
-          )}
+          ))}
 
           {results.length > 0 && (
             <div>
-              <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Invites</p>
+              <p className="section-title mb-2">Just now</p>
               <div className="space-y-2">
-                {results.map((r) => (
-                  <div key={r.email} className="flex items-center justify-between bg-white border border-gray-100 rounded-xl px-3 py-2">
-                    <div className="min-w-0">
-                      <p className="text-sm text-gray-800 truncate">{r.email}</p>
-                      {r.status === 'failed' && (
-                        <p className="text-xs text-red-500 truncate">
-                          Email not delivered (SES sandbox) — use the code/link below
+                {results.map((r) => {
+                  const canUndo = ['invited', 'emailed'].includes(r.status);
+                  return (
+                    <div key={r.email} className="flex items-center justify-between gap-2 bg-white border border-gray-100 rounded-xl px-3 py-2">
+                      <div className="min-w-0">
+                        <p className="text-sm text-gray-800 truncate">{r.name ? <><strong>{r.name}</strong> <span className="text-gray-400">· {r.email}</span></> : r.email}</p>
+                        <p className={`text-xs truncate ${r.status === 'failed' || r.status === 'invalid' ? 'text-red-500' : 'text-gray-500'}`}>
+                          {r.status === 'invited' && 'Invite sent — they join once they accept'}
+                          {r.status === 'emailed' && 'Emailed a link to sign up & join · ask them to check Spam too'}
+                          {r.status === 'approved' && 'They had asked to join — now approved'}
+                          {r.status === 'already_member' && 'Already in this event'}
+                          {r.status === 'self' && "That's you"}
+                          {(r.status === 'failed' || r.status === 'invalid') && (r.reason || "Couldn't send — share the link instead")}
                         </p>
-                      )}
+                      </div>
+                      <div className="flex items-center gap-2 flex-shrink-0">
+                        <span className={`text-xs px-2 py-0.5 rounded-full flex items-center gap-1 ${
+                          r.status === 'invited' || r.status === 'emailed' ? 'bg-blue-100 text-blue-700'
+                          : r.status === 'approved' || r.status === 'already_member' ? 'bg-green-100 text-green-700'
+                          : 'bg-red-100 text-red-700'}`}>
+                          {r.status === 'invited' && (<><Check size={11} /> Invited</>)}
+                          {r.status === 'emailed' && (<><Mail size={11} /> Emailed</>)}
+                          {(r.status === 'approved' || r.status === 'already_member') && (<><UserCheck size={11} /> In</>)}
+                          {(r.status === 'failed' || r.status === 'invalid' || r.status === 'self') && (<><AlertTriangle size={11} /> Not sent</>)}
+                        </span>
+                        {canUndo && (
+                          <button onClick={() => undo.mutate(r.email)} disabled={undo.isPending}
+                            className="text-xs font-semibold text-indigo-600 flex items-center gap-0.5 px-1.5 py-1 rounded-lg hover:bg-indigo-50" title="Withdraw invite">
+                            <Undo2 size={13} /> Undo
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2 flex-shrink-0">
-                      <span className={`text-xs px-2 py-0.5 rounded-full flex items-center gap-1 ${
-                        r.status === 'added' ? 'bg-green-100 text-green-700'
-                        : r.status === 'sent' ? 'bg-blue-100 text-blue-700'
-                        : 'bg-red-100 text-red-700'
-                      }`}>
-                        {r.status === 'added' && (<><Check size={11} /> Added</>)}
-                        {r.status === 'sent' && (<><Check size={11} /> Email sent</>)}
-                        {r.status === 'failed' && (<><AlertTriangle size={11} /> Failed</>)}
-                      </span>
-                      <button onClick={() => revokeMutation.mutate(r.email)} className="p-1 text-red-400" title="Revoke invite">
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
 
-          {event.invitedEmails && event.invitedEmails.length > 0 && (
+          {earlier.length > 0 && (
             <div>
-              <p className="text-xs font-medium text-gray-600 mb-1">Previously invited ({event.invitedEmails.length})</p>
+              <p className="text-xs font-medium text-gray-600 mb-1">Invited earlier ({earlier.length})</p>
               <div className="flex flex-wrap gap-1">
-                {event.invitedEmails
-                  .filter((e) => !results.some((r) => r.email === e))
-                  .map((e) => (
-                    <span key={e} className="text-xs bg-gray-100 text-gray-600 px-2 py-1 rounded-full">{e}</span>
-                  ))}
+                {earlier.map((e) => (
+                  <span key={e} className="text-xs bg-gray-100 text-gray-600 pl-2 pr-1 py-1 rounded-full inline-flex items-center gap-1">
+                    {e}
+                    <button onClick={() => undo.mutate(e)} className="p-0.5 rounded-full hover:bg-gray-200" title="Withdraw invite" aria-label={`Withdraw invite for ${e}`}><X size={11} /></button>
+                  </span>
+                ))}
               </div>
             </div>
           )}

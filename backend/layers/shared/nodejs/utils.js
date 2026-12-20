@@ -236,15 +236,20 @@ const sendSNS = async (message, subject) => {
   }));
 };
 
-    // ─── Send SES email; reports delivery instead of swallowing failures ────
-const sendEmail = async (toEmail, subject, body) => {
+// ─── Send SES email; reports delivery instead of swallowing failures ────
+// opts.text: plain-text part (otherwise derived from the HTML)
+// opts.replyTo: reply address (e.g. the inviting admin)
+const sendEmail = async (toEmail, subject, body, opts = {}) => {
   try {
+    const text = opts.text || body.replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>/gi, '\n\n')
+      .replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
     await ses.send(new SendEmailCommand({
-      Source: process.env.SES_FROM_EMAIL || 'noreply@example.com',
+      Source: process.env.SES_FROM_EMAIL ? `Milkar <${process.env.SES_FROM_EMAIL}>` : 'noreply@example.com',
       Destination: { ToAddresses: [toEmail] },
+      ReplyToAddresses: opts.replyTo && EMAIL_SHAPE.test(opts.replyTo) ? [opts.replyTo] : undefined,
       Message: {
-        Subject: { Data: subject },
-        Body: { Html: { Data: body }, Text: { Data: body.replace(/<[^>]+>/g, '') } },
+        Subject: { Data: subject, Charset: 'UTF-8' },
+        Body: { Html: { Data: body, Charset: 'UTF-8' }, Text: { Data: text, Charset: 'UTF-8' } },
       },
     }));
     return { delivered: true };
@@ -253,6 +258,76 @@ const sendEmail = async (toEmail, subject, body) => {
     return { delivered: false, reason: e.message };
   }
 };
+
+const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const APP_URL = () => (process.env.APP_URL || 'https://main.d4dnlouhizx2x.amplifyapp.com').replace(/\/$/, '');
+
+// A simple, table-free branded email (renders in Gmail/Outlook/phones).
+// lines are already-escaped HTML paragraphs; cta = { label, url }.
+const emailLayout = ({ heading, lines = [], cta, footer }) => `<!DOCTYPE html><html><body style="margin:0;background:#f5f3ff;font-family:Arial,Helvetica,sans-serif;color:#1f2937">
+<div style="max-width:520px;margin:0 auto;padding:24px 16px">
+  <div style="background:linear-gradient(135deg,#6d28d9,#db2777);border-radius:16px 16px 0 0;padding:20px 24px;color:#fff">
+    <div style="font-size:13px;opacity:.85;letter-spacing:.04em">MILKAR</div>
+    <div style="font-size:20px;font-weight:bold;margin-top:4px">${heading}</div>
+  </div>
+  <div style="background:#fff;border-radius:0 0 16px 16px;padding:20px 24px;line-height:1.55;font-size:15px">
+    ${lines.map((l) => `<p style="margin:0 0 12px">${l}</p>`).join('')}
+    ${cta ? `<p style="margin:20px 0 8px"><a href="${cta.url}" style="background:#6d28d9;color:#fff;text-decoration:none;padding:12px 20px;border-radius:999px;font-weight:bold;display:inline-block">${cta.label}</a></p>
+    <p style="margin:0;font-size:12px;color:#6b7280">Or open: ${cta.url}</p>` : ''}
+  </div>
+  <p style="font-size:12px;color:#9ca3af;text-align:center;margin-top:12px">${footer || 'You got this because someone invited you on Milkar.'}</p>
+</div></body></html>`;
+
+// ─── Email checks: SES email-validation insights → DNS MX lookup → shape ────
+// ok:false only on a confident "this can't receive mail" (bad syntax / domain
+// with no mail servers). Disposable or role addresses only warn. Gmail and
+// most big providers never confirm mailboxes, so MailboxExists is ignored.
+const EMAIL_SHAPE = /^[^\s@]{1,64}@[^\s@]+\.[a-z]{2,}$/i;
+let sesv2 = null;
+const validateEmail = async (raw) => {
+  const email = String(raw || '').trim().toLowerCase();
+  if (!EMAIL_SHAPE.test(email) || email.length > 254) return { ok: false, email, reason: "That doesn't look like an email address", source: 'format' };
+  try {
+    if (!sesv2) {
+      const { SESv2Client } = require('@aws-sdk/client-sesv2');
+      sesv2 = new SESv2Client({ region });
+    }
+    const { GetEmailAddressInsightsCommand } = require('@aws-sdk/client-sesv2');
+    const r = await sesv2.send(new GetEmailAddressInsightsCommand({ EmailAddress: email }));
+    const ev = r.MailboxValidation?.Evaluations || {};
+    const v = (k) => ev[k]?.ConfidenceVerdict;
+    if (v('HasValidSyntax') === 'LOW') return { ok: false, email, reason: "That doesn't look like a valid email address", source: 'ses' };
+    if (v('HasValidDnsRecords') === 'LOW') return { ok: false, email, reason: `${email.split('@')[1]} doesn't accept email — check the spelling`, source: 'ses' };
+    const warning = v('IsDisposable') === 'HIGH' ? 'This looks like a throwaway inbox'
+      : v('IsRandomInput') === 'HIGH' ? 'This address looks randomly typed — double-check it'
+      : v('IsRoleAddress') === 'HIGH' ? 'This is a shared/role inbox (like info@), not a person' : null;
+    return { ok: true, email, warning, source: 'ses' };
+  } catch (e) {
+    console.warn('SES email insights unavailable, using DNS:', e.name || e.message);
+  }
+  try {
+    const dns = require('dns').promises;
+    const domain = email.split('@')[1];
+    const mx = await Promise.race([
+      dns.resolveMx(domain),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 2500)),
+    ]);
+    if (!mx?.length) return { ok: false, email, reason: `${domain} doesn't accept email — check the spelling`, source: 'dns' };
+    return { ok: true, email, warning: null, source: 'dns' };
+  } catch (e) {
+    if (e.code === 'ENOTFOUND' || e.code === 'ENODATA') {
+      return { ok: false, email, reason: `${email.split('@')[1]} doesn't accept email — check the spelling`, source: 'dns' };
+    }
+    return { ok: true, email, warning: null, source: 'format' };
+  }
+};
+
+// ─── Plain text input checks shared by every function ───────────────────────
+// Trims, strips control chars, caps length. Returns '' for non-strings.
+const cleanText = (v, max = 500) => (typeof v === 'string' ? v : v == null ? '' : String(v))
+  .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim().slice(0, max);
+const isIsoDate = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) && !Number.isNaN(Date.parse(v));
 
 // ─── Store an in-app notification ────────────────────────────────────────────
 // Pass metadata.actorId (the user who caused the notification) and the actor
@@ -338,5 +413,6 @@ module.exports = {
   db, ok, err, getUserId,
   translateText, translateForLanguages, detectLanguage, runBudgeted,
   sendSNS, sendEmail, storeNotification, getEventLanguages, getUserLanguage,
+  escapeHtml, emailLayout, validateEmail, cleanText, isIsoDate, APP_URL,
   ddb, translate, sns, ses,
 };

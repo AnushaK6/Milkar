@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { signUp, signIn, confirmSignUp, resendSignUpCode, signInWithRedirect } from 'aws-amplify/auth';
 import toast from 'react-hot-toast';
+import { emailError, nameError, phoneError } from '../lib/validate';
 
 type Mode = 'signin' | 'signup' | 'confirm';
 
@@ -24,6 +25,14 @@ const LANGUAGES = [
   { code: 'zh', label: '中文' },
 ];
 
+// "98765 43210" → "+919876543210" (Indian numbers without a country code)
+const toE164 = (p: string) => {
+  const t = p.trim();
+  if (!t) return undefined;
+  const digits = t.replace(/\D/g, '');
+  return t.startsWith('+') ? `+${digits}` : digits.length === 10 ? `+91${digits}` : `+${digits}`;
+};
+
 export function AuthScreen({ joinCode }: { joinCode?: string } = {}) {
   const [mode, setMode] = useState<Mode>(joinCode ? 'signup' : 'signin');
   const [email, setEmail] = useState('');
@@ -37,6 +46,10 @@ export function AuthScreen({ joinCode }: { joinCode?: string } = {}) {
 
   const handleSignUp = async (e: React.FormEvent) => {
     e.preventDefault();
+    // Cognito also enforces the email format and password policy; these give
+    // a clearer message first. Phone must be E.164 for Cognito (+919876543210).
+    const bad = nameError(name) || emailError(email) || (password.length < 8 ? 'Password must be at least 8 characters' : null) || phoneError(phone);
+    if (bad) { toast.error(bad); return; }
     setLoading(true);
     try {
       await signUp({
@@ -45,7 +58,7 @@ export function AuthScreen({ joinCode }: { joinCode?: string } = {}) {
         options: {
           userAttributes: {
             email, name,
-            phone_number: phone || undefined,
+            phone_number: toE164(phone),
             'custom:preferred_language': language,
             'custom:phone_visibility': phoneVisibility,
           },

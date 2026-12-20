@@ -86,7 +86,7 @@ exports.handler = async (event) => {
     if (!member.Item || member.Item.status !== 'approved') return err('Forbidden', 403);
 
     const body = JSON.parse(event.body || '{}');
-    const text = String(body.text || '').trim();
+    const text = String(body.text || '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim().slice(0, 2000);
     const attachments = cleanAttachments(body.attachments);
     const voiceGender = voiceGenderOf(attachments);
     if (voiceGender) await rememberVoice(userId, voiceGender);
@@ -140,7 +140,7 @@ exports.handler = async (event) => {
   // GET /events/:eventId/announcements
   if (method === 'GET' && announcePath) {
     const member = await db.get(process.env.MEMBERS_TABLE, { eventId, userId });
-    if (!member.Item) return err('Forbidden', 403);
+    if (!member.Item || member.Item.status !== 'approved') return err('Forbidden', 403);
 
     const result = await db.query({
       TableName: process.env.UPDATES_TABLE,
@@ -183,16 +183,18 @@ exports.handler = async (event) => {
     const announcementEventId = editMatch[1];
     const updateId = editMatch[2];
     const member = await db.get(process.env.MEMBERS_TABLE, { eventId: announcementEventId, userId });
-    const isAdminRole = ['creator', 'admin'].includes(member.Item?.role);
+    const isAdminRole = member.Item?.status === 'approved' && ['creator', 'admin'].includes(member.Item?.role);
+    if (member.Item?.status !== 'approved') return err('Forbidden', 403);
     const ann = await db.get(process.env.UPDATES_TABLE, { updateId });
     if (!ann.Item) return err('Announcement not found', 404);
     if (ann.Item.userId !== userId && !isAdminRole) return err('Forbidden', 403);
 
     const body = JSON.parse(event.body || '{}');
-    if (!body.text) return err('text is required');
+    const newText = String(body.text || '').trim().slice(0, 2000);
+    if (!newText) return err('text is required');
     await db.update(process.env.UPDATES_TABLE, { updateId },
       'SET #text = :t, editedAt = :e',
-      { ':t': body.text, ':e': new Date().toISOString() },
+      { ':t': newText, ':e': new Date().toISOString() },
       { '#text': 'text' }
     );
     return ok({ message: 'Announcement updated' });
@@ -204,7 +206,7 @@ exports.handler = async (event) => {
     const announcementEventId = pinMatch[1];
     const updateId = pinMatch[2];
     const member = await db.get(process.env.MEMBERS_TABLE, { eventId: announcementEventId, userId });
-    if (!['creator', 'admin'].includes(member.Item?.role)) return err('Forbidden', 403);
+    if (member.Item?.status !== 'approved' || !['creator', 'admin'].includes(member.Item?.role)) return err('Forbidden', 403);
 
     const ann = await db.get(process.env.UPDATES_TABLE, { updateId });
     const newPinned = !ann.Item?.pinned;
@@ -222,7 +224,7 @@ exports.handler = async (event) => {
     const announcementEventId = deleteMatch[1];
     const updateId = deleteMatch[2];
     const member = await db.get(process.env.MEMBERS_TABLE, { eventId: announcementEventId, userId });
-    if (!['creator', 'admin'].includes(member.Item?.role)) return err('Forbidden', 403);
+    if (member.Item?.status !== 'approved' || !['creator', 'admin'].includes(member.Item?.role)) return err('Forbidden', 403);
     await db.delete(process.env.UPDATES_TABLE, { updateId });
     return ok({ message: 'Announcement deleted' });
   }

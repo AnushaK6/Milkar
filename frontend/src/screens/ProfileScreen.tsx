@@ -5,6 +5,7 @@ import { ArrowLeft, Trash2 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import toast from 'react-hot-toast';
+import { phoneError, nameError } from '../lib/validate';
 
 const LANGUAGES = [
   { code: 'en', label: 'English' }, { code: 'hi', label: 'हिंदी' },
@@ -50,11 +51,12 @@ export function ProfileScreen() {
         <div className="bg-white rounded-xl p-4 space-y-4">
           <div>
             <label className="text-xs text-gray-500 mb-1 block">Name</label>
-            <input className="input" value={name} onChange={(e) => setName(e.target.value)} />
+            <input className="input" maxLength={60} value={name} onChange={(e) => setName(e.target.value)} />
           </div>
           <div>
             <label className="text-xs text-gray-500 mb-1 block">Phone number</label>
-            <input className="input" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
+            <input className={`input ${phoneError(phone) ? '!border-red-300' : ''}`} type="tel" inputMode="tel" maxLength={24} placeholder="+91 98765 43210" value={phone} onChange={(e) => setPhone(e.target.value)} />
+            {phoneError(phone) && <p className="text-xs text-red-600 mt-1">{phoneError(phone)}</p>}
           </div>
           <div>
             <label className="text-xs text-gray-500 mb-1 block">Preferred language</label>
@@ -70,7 +72,7 @@ export function ProfileScreen() {
               <option value="none">No one</option>
             </select>
           </div>
-          <button onClick={() => updateMutation.mutate()} disabled={updateMutation.isPending} className="btn-primary w-full">
+          <button onClick={() => { const bad = nameError(name) || phoneError(phone); if (bad) { toast.error(bad); return; } updateMutation.mutate(); }} disabled={updateMutation.isPending} className="btn-primary w-full">
             {updateMutation.isPending ? 'Saving...' : 'Save changes'}
           </button>
         </div>

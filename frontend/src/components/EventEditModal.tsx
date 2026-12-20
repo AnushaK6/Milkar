@@ -3,6 +3,7 @@ import { useMutation } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import { api } from '../lib/api';
 import toast from 'react-hot-toast';
+import { eventError } from '../lib/validate';
 import type { Event } from '../lib/types';
 import { THEMES } from '../lib/themes';
 
@@ -61,7 +62,7 @@ export function EventEditModal({ event, onClose, onSaved }: Props) {
             </div>
             <div>
               <label className="text-xs text-gray-500 mb-1 block">To</label>
-              <input className="input" type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+              <input className="input" type="date" value={endDate} min={startDate} onChange={(e) => setEndDate(e.target.value)} />
             </div>
           </div>
           <div>
@@ -75,7 +76,7 @@ export function EventEditModal({ event, onClose, onSaved }: Props) {
           <div className="flex gap-3 pt-1">
             <button onClick={onClose} className="flex-1 border border-gray-200 text-gray-600 rounded-xl py-3">Cancel</button>
             <button
-              onClick={() => saveMutation.mutate()}
+              onClick={() => { const bad = eventError({ name, startDate, endDate }); if (bad) { toast.error(bad); return; } saveMutation.mutate(); }}
               disabled={saveMutation.isPending || !name.trim()}
               className="flex-1 btn-primary"
             >

@@ -80,7 +80,8 @@ export function EventScreen() {
     queryFn: () => api.get<Notification[]>('/notifications'),
     refetchInterval: 30000,
   });
-  const unreadHere = notifications.filter((n) => !n.read && (!n.eventId || n.eventId === eventId)).length;
+  const unreadList = notifications.filter((n) => !n.read && (!n.eventId || n.eventId === eventId));
+  const unreadHere = unreadList.length;
 
   const now = useNow();
   const myUserId = user?.userId || '';
@@ -131,6 +132,7 @@ export function EventScreen() {
   const memberMap = Object.fromEntries(members.map((m) => [m.userId, m]));
 
   const forYou = [
+    unreadHere > 0 && { key: 'notifs', emoji: '🔔', title: `${unreadHere} new update${unreadHere > 1 ? 's' : ''}`, sub: unreadList[0]?.message || unreadList[0]?.text || 'Tap to see', tone: 'from-violet-600 to-indigo-600', onClick: () => setShowNotifications(true) },
     myNeedsFixing.length > 0 && { key: 'fix', emoji: '🛠️', title: `${myNeedsFixing.length} to fix`, sub: 'Sent back by the poster', tone: 'from-rose-500 to-orange-500', onClick: () => navigate(`/tasks/${myNeedsFixing[0].taskId}`) },
     { key: 'mine', emoji: '🙋', title: `${myActive.length} I'm on`, sub: myActive[0] ? displayField(myActive[0], 'title') : 'Pick something below', tone: 'from-pink-500 to-fuchsia-600', onClick: () => setScope('mine') },
     reviewsForMe.length > 0 && { key: 'review', emoji: '✅', title: `${reviewsForMe.length} to review`, sub: 'Marked done on tasks you posted', tone: 'from-amber-400 to-orange-500', onClick: () => reviewsForMe.length === 1 ? navigate(`/tasks/${reviewsForMe[0].taskId}`) : setScope('posted') },
@@ -216,7 +218,7 @@ export function EventScreen() {
             <Hourglass size={18} className="text-amber-500 flex-shrink-0" />
             <div>
               <p className="text-sm font-semibold text-amber-800">Waiting for approval</p>
-              <p className="text-xs text-amber-700">An admin has been notified. You can look around; you'll be able to take tasks once approved.</p>
+              <p className="text-xs text-amber-700">An admin has been notified. The event opens up once you're approved.</p>
             </div>
           </div>
         )}

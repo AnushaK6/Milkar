@@ -3,6 +3,7 @@ import { useMutation } from '@tanstack/react-query';
 import { X, ArrowRight, Calendar, MapPin } from 'lucide-react';
 import { api } from '../lib/api';
 import toast from 'react-hot-toast';
+import { eventError } from '../lib/validate';
 import type { Event } from '../lib/types';
 import { THEMES, themeOf, themeStyle } from '../lib/themes';
 import { InvitePanel } from './InviteModal';
@@ -65,7 +66,7 @@ export function CreateEventModal({ onClose, onCreated }: Props) {
                 ))}
               </div>
             </div>
-            <input className="input" placeholder="Event name *  e.g. Riya's 30th, Society New Year party" value={name} onChange={(e) => setName(e.target.value)} />
+            <input className="input" placeholder="Event name *  e.g. Riya's 30th, Society New Year party" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} />
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-xs font-medium text-gray-500 mb-1 block">From *</label>
@@ -76,9 +77,9 @@ export function CreateEventModal({ onClose, onCreated }: Props) {
                 <input className="input" type="date" value={endDate} min={startDate} onChange={(e) => setEndDate(e.target.value)} />
               </div>
             </div>
-            <input className="input" placeholder="Place" value={place} onChange={(e) => setPlace(e.target.value)} />
-            <textarea className="input resize-none h-16" placeholder="Description (optional)" value={description} onChange={(e) => setDescription(e.target.value)} />
-            <button onClick={() => createMutation.mutate()} disabled={!name.trim() || !startDate || createMutation.isPending} className="btn-primary w-full">
+            <input className="input" placeholder="Place" maxLength={120} value={place} onChange={(e) => setPlace(e.target.value)} />
+            <textarea className="input resize-none h-16" placeholder="Description (optional)" maxLength={1000} value={description} onChange={(e) => setDescription(e.target.value)} />
+            <button onClick={() => { const bad = eventError({ name, startDate, endDate }); if (bad) { toast.error(bad); return; } createMutation.mutate(); }} disabled={!name.trim() || !startDate || createMutation.isPending} className="btn-primary w-full">
               {createMutation.isPending ? 'Creating…' : <>Create &amp; invite people <ArrowRight size={16} /></>}
             </button>
           </div>

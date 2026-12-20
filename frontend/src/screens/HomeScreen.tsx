@@ -1,7 +1,11 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import toast from 'react-hot-toast';
+import { confetti } from '../lib/confetti';
 import { useNavigate } from 'react-router-dom';
-import { Plus, Calendar, MapPin, LogOut, Ticket, ChevronRight, Sparkles } from 'lucide-react';
+import { Plus, Calendar, MapPin, LogOut, Ticket, ChevronRight, Sparkles, Mail, Check, X, Bell } from 'lucide-react';
+import { NotificationDrawer } from '../components/NotificationDrawer';
+import { useNotifications } from '../lib/useNotifications';
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import type { Event } from '../lib/types';
@@ -21,14 +25,18 @@ export function HomeScreen() {
   const navigate = useNavigate();
   const [showCreate, setShowCreate] = useState(false);
   const [showJoin, setShowJoin] = useState(false);
+  const [showNotifs, setShowNotifs] = useState(false);
+  const { unread } = useNotifications();
 
   const { data: events = [], isLoading, refetch } = useQuery({
     queryKey: ['events'],
     queryFn: () => api.get<Event[]>('/events'),
   });
 
-  const activeEvents = events.filter((e) => e.status === 'active');
-  const endedEvents = events.filter((e) => e.status === 'ended');
+  const invites = events.filter((e) => e.memberStatus === 'invited' && e.status === 'active');
+  const visible = events.filter((e) => e.memberStatus !== 'invited');
+  const activeEvents = visible.filter((e) => e.status === 'active');
+  const endedEvents = visible.filter((e) => e.status === 'ended');
   const firstName = (user?.name || 'there').split(' ')[0];
 
   return (
@@ -40,6 +48,10 @@ export function HomeScreen() {
               <span className="w-8 h-8 rounded-xl bg-white/20 ring-1 ring-white/30 flex items-center justify-center">🤝</span> Milkar
             </div>
             <div className="flex items-center gap-2">
+              <button onClick={() => setShowNotifs(true)} className="relative p-2 glass-chip" title="Notifications" aria-label="Notifications">
+                <Bell size={16} />
+                {unread.length > 0 && <span className="absolute -top-1 -right-1 bg-amber-400 text-amber-950 font-bold text-[10px] rounded-full px-1.5 min-w-[18px]">{unread.length > 9 ? '9+' : unread.length}</span>}
+              </button>
               <LanguageMenu />
               <button onClick={() => navigate('/profile')} className="rounded-full ring-2 ring-white/40 hover:ring-white transition" title="Profile">
                 <Avatar userId={user?.userId} name={user?.name} size={34} ring={false} />
@@ -77,6 +89,15 @@ export function HomeScreen() {
           </div>
         ) : (
           <>
+            {invites.length > 0 && (
+              <section className="mb-8">
+                <h2 className="section-title mb-3 flex items-center gap-1.5"><Mail size={13} /> Invitations ({invites.length})</h2>
+                <div className="space-y-3">
+                  {invites.map((ev) => <InviteCard key={ev.eventId} event={ev} onOpen={() => navigate(`/events/${ev.eventId}`)} />)}
+                </div>
+              </section>
+            )}
+
             {activeEvents.length > 0 && (
               <section className="mb-8">
                 <h2 className="section-title mb-3">Your events</h2>
@@ -118,7 +139,43 @@ export function HomeScreen() {
         <CreateEventModal onClose={() => setShowCreate(false)}
           onCreated={(ev) => { refetch(); setShowCreate(false); if (ev) navigate(`/events/${ev.eventId}`); }} />
       )}
+      {showNotifs && <NotificationDrawer onClose={() => setShowNotifs(false)} />}
       {showJoin && <JoinEventModal onClose={() => setShowJoin(false)} onJoined={() => { refetch(); setShowJoin(false); }} />}
+    </div>
+  );
+}
+
+// An invite someone sent me: accept to join, or decline. Nothing about the
+// event beyond its public card is visible until I accept.
+function InviteCard({ event, onOpen }: { event: Event; onOpen: () => void }) {
+  const qc = useQueryClient();
+  const th = themeOf(event.theme);
+  const start = (event.startDate || event.date || '').slice(0, 10);
+  const answer = useMutation({
+    mutationFn: (a: 'accept' | 'decline') => api.post(`/events/${event.eventId}/invite/${a}`),
+    onSuccess: (_r, a) => {
+      qc.invalidateQueries({ queryKey: ['events'] });
+      qc.invalidateQueries({ queryKey: ['event', event.eventId] });
+      if (a === 'accept') { toast.success(`You joined ${event.name}!`); confetti({ count: 80, originY: 0.3 }); }
+      else toast('Invite declined');
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  return (
+    <div className="card overflow-hidden flex flex-col sm:flex-row animate-fade-up ring-2 ring-indigo-200">
+      <button onClick={onOpen} className="sm:w-28 h-16 sm:h-auto flex items-center justify-center text-4xl" style={themeStyle(event.theme)} aria-label="View invite">{th.emoji}</button>
+      <div className="p-4 flex-1 min-w-0">
+        <p className="text-xs text-indigo-600 font-semibold">{event.invitedByName || 'An organiser'} invited you</p>
+        <h3 className="font-bold text-gray-900 text-lg leading-tight truncate">{event.name}</h3>
+        <div className="flex items-center gap-3 text-sm text-gray-500 mt-0.5 flex-wrap">
+          {start && <span className="flex items-center gap-1"><Calendar size={13} /> {start}</span>}
+          {event.place && <span className="flex items-center gap-1 truncate"><MapPin size={13} /> {event.place}</span>}
+        </div>
+        <div className="flex gap-2 mt-3">
+          <button onClick={() => answer.mutate('decline')} disabled={answer.isPending} className="btn-ghost !py-2 flex-1 text-sm"><X size={15} /> Decline</button>
+          <button onClick={() => answer.mutate('accept')} disabled={answer.isPending} className="btn-festive !py-2 flex-1 text-sm"><Check size={15} /> Accept</button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -139,7 +196,7 @@ function EventCard({ event, onClick, onSummary, past, delay = 0 }: { event: Even
         ))}
         <span className="absolute right-4 bottom-2 text-5xl drop-shadow-lg">{th.emoji}</span>
         <div className="absolute left-3 top-3 flex gap-1.5">
-          {event.role && <span className="chip bg-white/90 text-gray-800 capitalize">{event.role}</span>}
+          {event.role && event.memberStatus !== 'pending' && <span className="chip bg-white/90 text-gray-800 capitalize">{event.role}</span>}
           {past && <span className="chip bg-black/30 text-white">Ended</span>}
           {event.memberStatus === 'pending' && <span className="chip bg-amber-300 text-amber-900">Awaiting approval</span>}
         </div>

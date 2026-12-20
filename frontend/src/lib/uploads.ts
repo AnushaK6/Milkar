@@ -24,6 +24,11 @@ export async function uploadAttachment(
   return meta;
 }
 
+/** Rekognition content moderation for an uploaded picture. */
+export async function checkImage(key: string) {
+  return api.post<{ safe: boolean; checked?: boolean; reason?: string }>('/media/check', { key });
+}
+
 export async function processMedia(key: string, taskId: string) {
   return api.post<{ hasFaces: boolean; flagged: boolean; previewUrl?: string }>('/media/process', { key, taskId });
 }

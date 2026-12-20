@@ -10,6 +10,7 @@ import type { Recording } from '../lib/useVoiceRecorder';
 import { useAuth } from '../contexts/AuthContext';
 import { api } from '../lib/api';
 import toast from 'react-hot-toast';
+import { taskError } from '../lib/validate';
 import type { AISuggestion, Priority, ProofType } from '../lib/types';
 import { uploadAttachment, transcribeLanguageCode } from '../lib/uploads';
 import { toLocalInputValue, fromLocalInputValue } from '../lib/datetime';
@@ -233,7 +234,7 @@ export function TaskCreationModal({ eventId, onClose, onCreated }: Props) {
                 </div>
                 <div>
                   <label className="text-xs text-gray-500 mb-1 block">People needed</label>
-                  <input className="input" type="number" min={1} value={peopleNeeded} onChange={(e) => setPeopleNeeded(Math.max(1, Number(e.target.value) || 1))} />
+                  <input className="input" type="number" min={1} max={50} value={peopleNeeded} onChange={(e) => setPeopleNeeded(Math.min(50, Math.max(1, Math.round(Number(e.target.value)) || 1)))} />
                 </div>
               </div>
               <div className="flex gap-2 -mt-1">
@@ -247,7 +248,7 @@ export function TaskCreationModal({ eventId, onClose, onCreated }: Props) {
 
               <div>
                 <label className="text-xs text-gray-500 mb-1 block">Deadline</label>
-                <input className="input" type="datetime-local" value={deadline} onChange={(e) => setDeadline(e.target.value)} />
+                <input className="input" type="datetime-local" value={deadline} min={toLocalInputValue(new Date().toISOString())} onChange={(e) => setDeadline(e.target.value)} />
               </div>
 
               <div>
@@ -270,7 +271,11 @@ export function TaskCreationModal({ eventId, onClose, onCreated }: Props) {
                   Back
                 </button>
                 <button
-                  onClick={() => createMutation.mutate()}
+                  onClick={() => {
+                    const bad = taskError({ title, peopleNeeded, deadline: deadline ? fromLocalInputValue(deadline) : undefined });
+                    if (bad) { toast.error(bad); return; }
+                    createMutation.mutate();
+                  }}
                   disabled={createMutation.isPending || !title.trim()}
                   className="flex-1 btn-primary"
                 >

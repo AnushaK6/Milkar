@@ -1,4 +1,4 @@
-const { db, ok, err, getUserId } = require('/opt/nodejs/utils');
+const { db, ok, err, getUserId, cleanText } = require('/opt/nodejs/utils');
 const { listEventTasks, listEventMembers, listEventExpenses, buildMemberSummary, buildEventStats, buildMoneyStats } = require('/opt/nodejs/summary');
 const { CognitoIdentityProviderClient, AdminDeleteUserCommand } = require('@aws-sdk/client-cognito-identity-provider');
 
@@ -24,10 +24,22 @@ exports.handler = async (event) => {
     const { name, phone, preferredLanguage, phoneVisibility } = body;
 
     const updates = {};
-    if (name) updates.name = name;
-    if (phone !== undefined) updates.phone = phone;
-    if (preferredLanguage) updates.preferredLanguage = preferredLanguage;
-    if (phoneVisibility) updates.phoneVisibility = phoneVisibility;
+    if (name !== undefined) {
+      updates.name = cleanText(name, 60);
+      if (updates.name.length < 2) return err('Name must be at least 2 characters');
+    }
+    if (phone !== undefined) {
+      // Allow +, spaces, dashes and brackets; need 7–15 digits (E.164 length)
+      const p = cleanText(phone, 24);
+      const digits = p.replace(/\D/g, '');
+      if (p && (!/^\+?[\d\s\-()]+$/.test(p) || digits.length < 7 || digits.length > 15)) return err('Enter a valid phone number, e.g. +91 98765 43210');
+      updates.phone = p;
+    }
+    if (preferredLanguage) updates.preferredLanguage = cleanText(preferredLanguage, 10);
+    if (phoneVisibility) {
+      if (!['all', 'admins', 'team', 'none'].includes(phoneVisibility)) return err('Unknown phone visibility');
+      updates.phoneVisibility = phoneVisibility;
+    }
     updates.updatedAt = new Date().toISOString();
 
     const setExpressions = Object.keys(updates).map((k) => `#${k} = :${k}`);

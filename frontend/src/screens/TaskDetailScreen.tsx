@@ -21,6 +21,7 @@ import { ExpenseCard } from '../components/ExpenseCard';
 import { Translated } from '../components/Translated';
 import { toLocalInputValue, fromLocalInputValue } from '../lib/datetime';
 import toast from 'react-hot-toast';
+import { taskError, amountError } from '../lib/validate';
 
 export function TaskDetailScreen() {
   const { taskId } = useParams<{ taskId: string }>();
@@ -128,7 +129,11 @@ export function TaskDetailScreen() {
   });
 
   const editM = useMutation({
-    mutationFn: () => api.put(`/tasks/${taskId}`, { title: eTitle, description: eDesc, priority: ePriority, deadline: eDeadline ? fromLocalInputValue(eDeadline) : undefined, location: eLocation, peopleNeeded: ePeople, proofType: eProofType }),
+    mutationFn: () => {
+      const bad = taskError({ title: eTitle, peopleNeeded: Number(ePeople), deadline: eDeadline ? fromLocalInputValue(eDeadline) : undefined, originalDeadline: task?.deadline ? fromLocalInputValue(toLocalInputValue(task.deadline)) : undefined });
+      if (bad) return Promise.reject(new Error(bad));
+      return api.put(`/tasks/${taskId}`, { title: eTitle, description: eDesc, priority: ePriority, deadline: eDeadline ? fromLocalInputValue(eDeadline) : undefined, location: eLocation, peopleNeeded: ePeople, proofType: eProofType });
+    },
     onSuccess: () => { toast.success('Task updated'); setShowEdit(false); refetch(); },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -160,7 +165,11 @@ export function TaskDetailScreen() {
     onError: (e: Error) => toast.error(e.message),
   });
   const expenseM = useMutation({
-    mutationFn: () => api.post(`/tasks/${taskId}/expenses`, { amount: Number(expenseAmount), reason: expenseReason }),
+    mutationFn: () => {
+      const bad = amountError(expenseAmount) || (expenseReason.trim().length < 3 ? 'Say what the money is for' : null);
+      if (bad) return Promise.reject(new Error(bad));
+      return api.post(`/tasks/${taskId}/expenses`, { amount: Number(expenseAmount), reason: expenseReason.trim() });
+    },
     onSuccess: () => { toast.success('Request sent to the poster and admins'); setShowExpenseForm(false); setExpenseAmount(''); setExpenseReason(''); refetchExpenses(); },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -359,8 +368,9 @@ export function TaskDetailScreen() {
         {showExpenseForm && canAct && (
           <div className="card p-4 space-y-3">
             <h3 className="text-sm font-semibold">Request money</h3>
-            <input className="input" type="number" placeholder="Amount (₹)" value={expenseAmount} onChange={(e) => setExpenseAmount(e.target.value)} />
-            <input className="input" placeholder="Reason" value={expenseReason} onChange={(e) => setExpenseReason(e.target.value)} />
+            <input className="input" type="number" inputMode="decimal" min={1} max={1000000} placeholder="Amount (₹)" value={expenseAmount} onChange={(e) => setExpenseAmount(e.target.value)} />
+            {expenseAmount !== '' && amountError(expenseAmount) && <p className="text-xs text-red-600 -mt-1">{amountError(expenseAmount)}</p>}
+            <input className="input" placeholder="Reason" maxLength={300} value={expenseReason} onChange={(e) => setExpenseReason(e.target.value)} />
             <button onClick={() => expenseM.mutate()} disabled={expenseM.isPending || !(Number(expenseAmount) > 0) || !expenseReason.trim()} className="btn-primary w-full">Send request</button>
           </div>
         )}

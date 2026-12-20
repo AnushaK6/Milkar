@@ -1,5 +1,5 @@
 const { v4: uuidv4 } = require('uuid');
-const { db, ok, err, getUserId, storeNotification, getEventLanguages, translateForLanguages, translateText, detectLanguage, runBudgeted, cleanAttachments, voiceGenderOf, rememberVoice, localizeAttachments } = require('/opt/nodejs/utils');
+const { db, ok, err, getUserId, storeNotification, getEventLanguages, translateForLanguages, translateText, detectLanguage, runBudgeted, cleanText, cleanAttachments, voiceGenderOf, rememberVoice, localizeAttachments } = require('/opt/nodejs/utils');
 const { SFNClient, StartExecutionCommand } = require('@aws-sdk/client-sfn');
 
 const sfn = new SFNClient({ region: process.env.REGION });
@@ -8,9 +8,11 @@ const ROLES = { CREATOR: 'creator', ADMIN: 'admin', MEMBER: 'member' };
 const PRIORITY = { HIGH: 'high', MEDIUM: 'medium', LOW: 'low' };
 const STATUS = { OPEN: 'open', CLAIMED: 'claimed', DONE: 'done', APPROVED: 'approved', HELP_REQUESTED: 'help_requested', CANCELLED: 'cancelled' };
 
+// Only approved members can see or touch an event's tasks — pending join
+// requests, open invites and removed/left members are outsiders.
 const getRole = async (eventId, userId) => {
   const m = await db.get(process.env.MEMBERS_TABLE, { eventId, userId });
-  return m.Item?.role || null;
+  return m.Item?.status === 'approved' ? m.Item.role : null;
 };
 
 // Mutations are only for members whose join request has been approved.
@@ -97,6 +99,33 @@ const localizeComments = async (task, lang) => {
   return comments.map((c) => ({ ...c, attachments: shown.get(c.commentId) || c.attachments, displayText: c.translations?.[lang] || c.text }));
 };
 
+// Basic input checks shared by create and edit. Returns an error message, or
+// null and normalises the fields in place. partial = only check what's given.
+const PROOFS = ['none', 'note', 'voice', 'photo'];
+const checkTaskFields = (f, { partial = false, existingDeadline } = {}) => {
+  if (!partial || f.title !== undefined) {
+    f.title = cleanText(f.title, 120);
+    if (f.title.length < 3) return 'Give the task a title (at least 3 characters)';
+  }
+  if (f.description !== undefined) f.description = cleanText(f.description, 2000);
+  if (f.location !== undefined) f.location = cleanText(f.location, 120);
+  if (f.priority !== undefined && !Object.values(PRIORITY).includes(f.priority)) return 'Priority must be high, medium or low';
+  if (f.proofType !== undefined && !PROOFS.includes(f.proofType)) return 'Unknown proof type';
+  if (f.peopleNeeded !== undefined) {
+    const n = Number(f.peopleNeeded);
+    if (!Number.isInteger(n) || n < 1 || n > 50) return 'People needed must be a whole number from 1 to 50';
+    f.peopleNeeded = n;
+  }
+  if (f.deadline !== undefined && f.deadline !== null && f.deadline !== '') {
+    const t = Date.parse(f.deadline);
+    if (Number.isNaN(t)) return 'Deadline is not a valid date/time';
+    // Allow a little clock skew; an unchanged deadline on edit is always fine
+    const unchanged = existingDeadline && Math.abs(Date.parse(existingDeadline) - t) < 60 * 1000;
+    if (!unchanged && t < Date.now() - 10 * 60 * 1000) return 'Deadline is already in the past';
+  }
+  return null;
+};
+
 exports.handler = async (event) => {
   const userId = getUserId(event);
   if (!userId) return err('Unauthorized', 401);
@@ -113,8 +142,9 @@ exports.handler = async (event) => {
       await requireApproved(eventId, userId);
 
       const body = JSON.parse(event.body || '{}');
+      const bad = checkTaskFields(body);
+      if (bad) return err(bad);
       const { title, description, priority, deadline, location, peopleNeeded, proofType, translations } = body;
-      if (!title) return err('title is required');
 
       const taskId = uuidv4();
       const now = new Date().toISOString();
@@ -226,6 +256,11 @@ exports.handler = async (event) => {
       const editable = ['title', 'description', 'priority', 'deadline', 'location', 'peopleNeeded', 'proofType'];
       const updates = {};
       for (const k of editable) if (body[k] !== undefined) updates[k] = body[k];
+      const bad = checkTaskFields(updates, { partial: true, existingDeadline: task.deadline });
+      if (bad) return err(bad);
+      if (updates.peopleNeeded !== undefined && updates.peopleNeeded < (task.claimedCount || 0)) {
+        return err(`${task.claimedCount} people are already on this task — can't need fewer than that`);
+      }
       updates.updatedAt = new Date().toISOString();
 
       // Log edit history
@@ -424,7 +459,7 @@ exports.handler = async (event) => {
     if (method === 'POST' && commentPostMatch) {
       await requireApproved(eventId, userId);
       const body = JSON.parse(event.body || '{}');
-      const text = String(body.text || '').trim();
+      const text = cleanText(body.text, 2000);
       const attachments = cleanAttachments(body.attachments);
       const voiceGender = voiceGenderOf(attachments);
       if (voiceGender) await rememberVoice(userId, voiceGender);
@@ -463,7 +498,7 @@ exports.handler = async (event) => {
       await requireApproved(eventId, userId);
       const commentId = commentEditMatch[2];
       const body = JSON.parse(event.body || '{}');
-      const { text: newText } = body;
+      const newText = cleanText(body.text, 2000);
       if (!newText) return err('text is required');
 
       const comments = (task.comments || []).map((c) => {

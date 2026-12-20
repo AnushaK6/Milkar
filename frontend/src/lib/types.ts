@@ -30,7 +30,11 @@ export interface Event {
   createdBy: string;
   createdAt: string;
   role?: Role;
-  memberStatus?: string;
+  memberStatus?: 'approved' | 'pending' | 'invited' | null | string;
+  /** true when the viewer isn't an approved member: only public details are sent */
+  preview?: boolean;
+  invitedByName?: string;
+  invitedAt?: string;
 }
 
 export interface Member {
@@ -40,8 +44,13 @@ export interface Member {
   phone?: string;
   preferredLanguage?: string;
   role: Role;
-  status: 'pending' | 'approved';
+  /** removed / left people are kept so their past work still has a name */
+  status: 'pending' | 'approved' | 'invited' | 'removed' | 'left';
   joinedAt?: string;
+  requestedAt?: string;
+  invitedAt?: string;
+  invitedByName?: string;
+  leftAt?: string;
 }
 
 export interface Task {

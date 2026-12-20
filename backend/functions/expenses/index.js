@@ -1,6 +1,9 @@
 const { v4: uuidv4 } = require('uuid');
 const { db, ok, err, getUserId, storeNotification } = require('/opt/nodejs/utils');
 
+// Sanity cap on a single request / spend (₹10 lakh) — catches typos like extra zeros
+const MAX_AMOUNT = 1000000;
+
 exports.handler = async (event) => {
   const userId = getUserId(event);
   if (!userId) return err('Unauthorized', 401);
@@ -19,8 +22,13 @@ exports.handler = async (event) => {
       if (!task.Item.claimedBy?.includes(userId)) return err('Only task claimers can request expenses');
 
       const body = JSON.parse(event.body || '{}');
-      const { amount, reason } = body;
-      if (!(Number(amount) > 0) || !String(reason || '').trim()) return err('A positive amount and a reason are required');
+      const mem = await db.get(process.env.MEMBERS_TABLE, { eventId: task.Item.eventId, userId });
+      if (mem.Item?.status !== 'approved') return err('Forbidden', 403);
+      const amount = Math.round(Number(body.amount) * 100) / 100;
+      const reason = String(body.reason || '').replace(/[\u0000-\u001F\u007F]/g, ' ').trim().slice(0, 300);
+      if (!(amount > 0)) return err('Enter an amount more than 0');
+      if (amount > MAX_AMOUNT) return err(`That's more than ₹${MAX_AMOUNT.toLocaleString('en-IN')} — please split it or check the amount`);
+      if (reason.length < 3) return err('Say what the money is for (at least 3 characters)');
 
       const expenseId = uuidv4();
       const expense = {
@@ -98,6 +106,7 @@ exports.handler = async (event) => {
     const task = await db.get(process.env.TASKS_TABLE, { taskId: expense.taskId });
     const eventId = expense.eventId;
     const member = await db.get(process.env.MEMBERS_TABLE, { eventId, userId });
+    if (member.Item?.status !== 'approved') return err('Forbidden', 403);
     const role = member.Item?.role;
     const isApprover = ['creator', 'admin'].includes(role) || task.Item?.createdBy === userId;
 
@@ -127,7 +136,7 @@ exports.handler = async (event) => {
       let finalApproved = verdict === 'declined' ? 0 : expense.amount;
       if (verdict !== 'declined' && body.approvedAmount !== undefined && body.approvedAmount !== '') {
         finalApproved = Number(body.approvedAmount);
-        if (!(finalApproved > 0)) return err('approvedAmount must be positive');
+        if (!(finalApproved > 0) || finalApproved > MAX_AMOUNT) return err('Approved amount must be more than 0 and a sensible amount');
         if (finalApproved !== expense.amount) verdict = 'approved_different';
       }
 
@@ -153,7 +162,7 @@ exports.handler = async (event) => {
       if (!['approved', 'approved_different'].includes(expense.status)) return err('Approve the request before giving an advance');
       const body = JSON.parse(event.body || '{}');
       const amount = Number(body.amount);
-      if (!(amount >= 0)) return err('amount must be 0 or more');
+      if (!(amount >= 0) || amount > MAX_AMOUNT) return err('amount must be 0 or more');
       await appendHistory({ action: 'advance', amount, method: body.method || 'cash' },
         'SET advanceGiven = :a, advanceMethod = :m, advanceBy = :b, advanceAt = :t',
         { ':a': amount, ':m': body.method || 'cash', ':b': userId, ':t': now() });
@@ -172,6 +181,7 @@ exports.handler = async (event) => {
       const { receiptUrl, receiptKey, note } = body;
       const spent = Number(body.amountSpent);
       if (!(spent >= 0)) return err('amountSpent is required');
+      if (spent > MAX_AMOUNT) return err('That amount looks too large — check for extra zeros');
 
       const overspent = spent > approvedCap(expense);
 
@@ -294,7 +304,7 @@ async function readReceiptTotal(key) {
 // expenses on their tasks; everyone else sees their own plus totals.
 async function handleEventExpenses(eid, userId) {
   const m = await db.get(process.env.MEMBERS_TABLE, { eventId: eid, userId });
-  if (!m.Item) return err('Forbidden', 403);
+  if (!m.Item || m.Item.status !== 'approved') return err('Forbidden', 403);
   const isAdmin = ['creator', 'admin'].includes(m.Item.role);
 
   const [result, ev] = await Promise.all([
