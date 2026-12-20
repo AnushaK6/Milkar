@@ -113,9 +113,17 @@ export function ExpenseCard({ expense: e, myUserId, canApprove, nameOf, onChange
           {e.overspent && <span className="flex items-center gap-1 text-[11px] bg-orange-50 text-orange-700 px-2 py-0.5 rounded-full"><AlertTriangle size={11} /> Over approved amount</span>}
           {e.duplicateFlag && <span className="flex items-center gap-1 text-[11px] bg-orange-50 text-orange-700 px-2 py-0.5 rounded-full"><AlertTriangle size={11} /> Receipt used before</span>}
           {e.receiptMismatch && <span className="flex items-center gap-1 text-[11px] bg-orange-50 text-orange-700 px-2 py-0.5 rounded-full"><AlertTriangle size={11} /> Receipt says {rupees(e.receiptTotal)}</span>}
+          {(e.approvedOverBudget || e.spentOverBudget) && <span className="flex items-center gap-1 text-[11px] bg-orange-50 text-orange-700 px-2 py-0.5 rounded-full"><AlertTriangle size={11} /> Over event budget</span>}
         </div>
       )}
       {e.receiptUrl && <div className="mt-2 w-28"><MediaPreview fileUrl={e.receiptUrl} fileName="Receipt" /></div>}
+
+      {/* Event budget, for whoever approves this request */}
+      {canApprove && e.status === 'pending' && e.budgetLeft != null && (
+        e.amount > e.budgetLeft
+          ? <p className="mt-2 text-xs font-medium text-orange-700 bg-orange-50 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5"><AlertTriangle size={12} className="flex-shrink-0" /> Approving {rupees(e.amount)} goes {rupees(e.amount - e.budgetLeft)} over the event budget ({rupees(Math.max(0, e.budgetLeft))} of {rupees(e.budget)} left)</p>
+          : <p className="mt-2 text-xs text-gray-500">{rupees(e.budgetLeft)} of the {rupees(e.budget)} event budget left</p>
+      )}
 
       {/* Actions */}
       <div className="mt-3 flex flex-wrap gap-2">
@@ -140,6 +148,7 @@ export function ExpenseCard({ expense: e, myUserId, canApprove, nameOf, onChange
       {panel === 'different' && (
         <div className="mt-3 space-y-2 bg-sky-50 rounded-xl p-3">
           <AmountInput value={amount} onChange={setAmount} placeholder="Approved amount" />
+          {e.budgetLeft != null && Number(amount) > e.budgetLeft && <p className="text-xs text-orange-700">That's {rupees(Number(amount) - e.budgetLeft)} over the event budget ({rupees(Math.max(0, e.budgetLeft))} left). It will be flagged.</p>}
           <input className="input" placeholder="Why (optional)" value={text} onChange={(x) => setText(x.target.value)} />
           <button disabled={act.isPending || !(Number(amount) > 0)} onClick={() => run('approve', { verdict: 'approved_different', approvedAmount: Number(amount), reason: text }, `Approved ${rupees(Number(amount))}`)} className="btn-primary w-full !py-2.5">Approve {amount ? rupees(Number(amount)) : ''}</button>
         </div>

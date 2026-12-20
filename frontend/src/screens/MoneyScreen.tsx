@@ -24,6 +24,8 @@ interface EventExpensesResponse {
   totals?: Totals;
   budget?: number | null;
   overBudget?: boolean;
+  spentOverBudget?: boolean;
+  budgetLeft?: number | null;
 }
 
 const rupees = (n?: number | null) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
@@ -82,6 +84,7 @@ export function MoneyScreen() {
   const budget = data?.budget ?? event?.budget ?? null;
   const owedTotal = (data?.summary || []).reduce((n, p) => n + (p.owed || 0), 0);
   const budgetPct = budget && totals ? Math.min(100, (totals.approved / budget) * 100) : 0;
+  const spentPct = budget && totals ? Math.min(100, (totals.spent / budget) * 100) : 0;
 
   return (
     <div className="min-h-screen pb-20">
@@ -113,12 +116,23 @@ export function MoneyScreen() {
               <button onClick={() => budgetM.mutate(editBudget === '' ? null : Number(editBudget))} className="bg-white text-emerald-700 rounded-xl px-4 text-sm font-medium">Save</button>
             </div>
           ) : budget ? (
-            <button onClick={() => isAdmin && setEditBudget(String(budget))} className="w-full text-left">
-              <div className="flex justify-between text-xs text-white/85 mb-1">
-                <span className="flex items-center gap-1"><PiggyBank size={12} /> {rupees(totals?.approved)} of {rupees(budget)} budget approved</span>
-                {data?.overBudget && <span className="font-semibold text-amber-200">Over budget</span>}
+            <button onClick={() => isAdmin && setEditBudget(String(budget))} className="w-full text-left space-y-1.5" title={isAdmin ? 'Change the budget' : undefined}>
+              <div className="flex justify-between text-xs text-white/85">
+                <span className="flex items-center gap-1"><PiggyBank size={12} /> Budget {rupees(budget)}</span>
+                {data?.budgetLeft != null && data.budgetLeft >= 0 && <span>{rupees(data.budgetLeft)} left to approve</span>}
               </div>
-              <div className="h-1.5 rounded-full bg-white/20 overflow-hidden"><div className={`h-full rounded-full ${data?.overBudget ? 'bg-amber-300' : 'bg-white'}`} style={{ width: `${budgetPct}%` }} /></div>
+              {[
+                { l: 'Approved', v: totals?.approved, pct: budgetPct, over: data?.overBudget },
+                { l: 'Spent', v: totals?.spent, pct: spentPct, over: data?.spentOverBudget },
+              ].map((r) => (
+                <div key={r.l}>
+                  <div className="flex justify-between text-[11px] text-white/80 mb-0.5">
+                    <span>{r.l} {rupees(r.v)}</span>
+                    {r.over && <span className="font-semibold text-amber-200">Over budget by {rupees((r.v || 0) - (budget || 0))}</span>}
+                  </div>
+                  <div className="h-1.5 rounded-full bg-white/20 overflow-hidden"><div className={`h-full rounded-full ${r.over ? 'bg-amber-300' : 'bg-white'}`} style={{ width: `${r.pct}%` }} /></div>
+                </div>
+              ))}
             </button>
           ) : isAdmin ? (
             <button onClick={() => setEditBudget('')} className="text-xs text-white/85 flex items-center gap-1 hover:text-white"><Pencil size={11} /> Set an event budget</button>

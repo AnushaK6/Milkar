@@ -187,9 +187,14 @@ export function TaskDetailScreen() {
     mutationFn: () => {
       const bad = amountError(expenseAmount) || (expenseReason.trim().length < 3 ? 'Say what the money is for' : null);
       if (bad) return Promise.reject(new Error(bad));
-      return api.post(`/tasks/${taskId}/expenses`, { amount: Number(expenseAmount), reason: expenseReason.trim() });
+      return api.post<{ overBudgetIfApproved?: boolean }>(`/tasks/${taskId}/expenses`, { amount: Number(expenseAmount), reason: expenseReason.trim() });
     },
-    onSuccess: () => { toast.success('Request sent to the poster and admins'); setShowExpenseForm(false); setExpenseAmount(''); setExpenseReason(''); refetchExpenses(); },
+    onSuccess: (r) => {
+      toast.success('Request sent to the poster and admins');
+      // Heads-up when it's more than what's left of the event budget
+      if (r?.overBudgetIfApproved) toast('This is more than what\'s left in the event budget, so the approver will see a warning.', { icon: '⚠️', duration: 6000 });
+      setShowExpenseForm(false); setExpenseAmount(''); setExpenseReason(''); refetchExpenses();
+    },
     onError: (e: Error) => toast.error(e.message),
   });
 

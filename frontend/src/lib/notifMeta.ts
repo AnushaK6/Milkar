@@ -7,7 +7,7 @@ export const iconFor = (type: string) => {
   if (/INVITE/.test(type)) return Mail;
   if (/JOIN|PROMOTED/.test(type)) return UserPlus;
   if (/REMOVED|LEFT/.test(type)) return UserMinus;
-  if (/EXPENSE|SETTLE/.test(type)) return Wallet;
+  if (/EXPENSE|SETTLE|BUDGET/.test(type)) return Wallet;
   if (/ENDED/.test(type)) return PartyPopper;
   if (/DEADLINE|REMINDER|LATE|OVERDUE|ESCALATED|APPROACHING/.test(type)) return AlarmClock;
   if (/TASK|REVIEW|DONE|CLAIM|FIXING|HELP/.test(type)) return ClipboardCheck;
@@ -32,7 +32,7 @@ export const notifTarget = (n: Notification, eventId?: string): string | null =>
   if (n.type === 'EVENT_ENDED' && ev) return `/events/${ev}/summary`;
   if (taskId) return `/tasks/${taskId}`;
   if (/JOIN_REQUEST|MEMBER_LEFT|MEMBER_REMOVED|INVITE_ACCEPTED|INVITE_DECLINED/.test(n.type) && ev) return `/events/${ev}/people`;
-  if (/EXPENSE|SETTLE/.test(n.type) && ev) return `/events/${ev}/money`;
+  if (/EXPENSE|SETTLE|BUDGET/.test(n.type) && ev) return `/events/${ev}/money`;
   if (ev) return `/events/${ev}`;
   return null;
 };

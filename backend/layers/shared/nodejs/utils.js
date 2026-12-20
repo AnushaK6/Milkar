@@ -418,6 +418,7 @@ const EMAIL_SUBJECTS = {
   TASK_OVERDUE: 'A task is overdue',
   TASK_ESCALATED: 'Overdue task flagged',
   SETTLE_REMINDER: 'Money still to settle',
+  BUDGET_EXCEEDED: 'The event budget has been exceeded',
   OWNERSHIP_TRANSFERRED: 'You now own an event',
   EVENT_DELETED: 'An event was deleted',
 };
@@ -425,7 +426,7 @@ const EMAIL_SUBJECTS = {
 const notificationLink = (eventId, type, metadata = {}) => {
   const path = type === 'EVENT_DELETED' || !eventId ? '/'
     : metadata.taskId ? `/tasks/${metadata.taskId}`
-    : /EXPENSE|SETTLE/.test(type) ? `/events/${eventId}/money`
+    : /EXPENSE|SETTLE|BUDGET/.test(type) ? `/events/${eventId}/money`
     : /JOIN_REQUEST/.test(type) ? `/events/${eventId}/people`
     : `/events/${eventId}`;
   return `${APP_URL()}/#${path}`;

@@ -21,10 +21,12 @@ export function EventEditModal({ event, onClose, onSaved }: Props) {
   const [place, setPlace] = useState(event.place || '');
   const [description, setDescription] = useState(event.description || '');
   const [theme, setTheme] = useState(event.theme || 'celebration');
+  const [budget, setBudget] = useState(event.budget != null ? String(event.budget) : '');
 
   const saveMutation = useMutation({
     mutationFn: () => api.put(`/events/${event.eventId}`, {
       name, startDate, endDate: endDate || startDate, place, description, theme,
+      budget: budget === '' ? null : Number(budget),
     }),
     onSuccess: () => { toast.success('Event updated'); onSaved(); },
     onError: (e: Error) => toast.error(e.message),
@@ -73,10 +75,14 @@ export function EventEditModal({ event, onClose, onSaved }: Props) {
             <label className="text-xs text-gray-500 mb-1 block">Description</label>
             <textarea className="input resize-none h-20" value={description} onChange={(e) => setDescription(e.target.value)} />
           </div>
+          <div>
+            <label className="text-xs text-gray-500 mb-1 block">Budget (₹, optional)</label>
+            <input className="input" type="number" inputMode="numeric" min={1} placeholder="No budget" value={budget} onChange={(e) => setBudget(e.target.value)} />
+          </div>
           <div className="flex gap-3 pt-1">
             <button onClick={onClose} className="flex-1 border border-gray-200 text-gray-600 rounded-xl py-3">Cancel</button>
             <button
-              onClick={() => { const bad = eventError({ name, startDate, endDate }); if (bad) { toast.error(bad); return; } saveMutation.mutate(); }}
+              onClick={() => { const bad = eventError({ name, startDate, endDate, budget }); if (bad) { toast.error(bad); return; } saveMutation.mutate(); }}
               disabled={saveMutation.isPending || !name.trim()}
               className="flex-1 btn-primary"
             >

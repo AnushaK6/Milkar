@@ -52,13 +52,19 @@ exports.handler = async (event) => {
       for (const m of members.Items || []) {
         if (['creator', 'admin'].includes(m.role) && m.status === 'approved') notifyTargets.add(m.userId);
       }
+      // Would approving it go over the event budget?
+      const money = await eventMoney(task.Item.eventId);
+      const left = money.budget == null ? null : money.budget - money.approved;
+      const budgetNote = left == null ? ''
+        : amount > left ? ` ⚠ Over budget: only ${rupee(Math.max(0, left))} of the ${rupee(money.budget)} budget is left`
+        : ` (${rupee(left)} of the budget left)`;
       for (const uid of notifyTargets) {
         await storeNotification(uid, task.Item.eventId, 'EXPENSE_REQUEST',
-          `₹${amount} requested for "${task.Item.title}": ${reason}`,
+          `₹${amount} requested for "${task.Item.title}": ${reason}${budgetNote}`,
           { expenseId, taskId, actorId: userId });
       }
 
-      return ok(expense, 201);
+      return ok({ ...expense, budgetLeft: left, overBudgetIfApproved: left != null && amount > left }, 201);
     }
 
     // GET /tasks/:taskId/expenses
@@ -78,11 +84,13 @@ exports.handler = async (event) => {
       });
 
       const isAdminOrPoster = ['creator', 'admin'].includes(member.Item.role) || task.Item.createdBy === userId;
+      // Approvers see how much of the event budget is left for each request
+      const money = isAdminOrPoster ? await eventMoney(task.Item.eventId) : null;
       const expenses = (result.Items || []).map((e) => {
         if (!isAdminOrPoster && e.requestedBy !== userId) {
           return { expenseId: e.expenseId, taskId: e.taskId, status: e.status, amount: e.amount };
         }
-        return e;
+        return money ? { ...e, budget: money.budget, budgetLeft: budgetLeftFor(money, e) } : e;
       });
 
       return ok(expenses);
@@ -143,10 +151,21 @@ exports.handler = async (event) => {
       }
 
       const overspent = expense.amountSpent != null && verdict !== 'declined' ? expense.amountSpent > finalApproved : false;
-      await appendHistory({ action: verdict, approvedAmount: finalApproved, reason },
-        'SET #status = :s, approvedAmount = :aa, approvalReason = :ar, approvedBy = :ab, approvedAt = :aat, overspent = :ov',
-        { ':s': verdict, ':aa': finalApproved, ':ar': reason, ':ab': userId, ':aat': now(), ':ov': overspent },
+      // Event budget: everything else approved + this approval
+      const money = await eventMoney(eventId);
+      const approvedAfter = money.approved - approvedOf(expense) + (verdict === 'declined' ? 0 : finalApproved);
+      const overBudget = verdict !== 'declined' && money.budget != null && approvedAfter > money.budget;
+      await appendHistory({ action: verdict, approvedAmount: finalApproved, reason, ...(overBudget ? { overBudget: true, approvedTotal: approvedAfter, budget: money.budget } : {}) },
+        'SET #status = :s, approvedAmount = :aa, approvalReason = :ar, approvedBy = :ab, approvedAt = :aat, overspent = :ov, approvedOverBudget = :ob',
+        { ':s': verdict, ':aa': finalApproved, ':ar': reason, ':ab': userId, ':aat': now(), ':ov': overspent, ':ob': overBudget },
         { '#status': 'status' });
+      if (overBudget) {
+        for (const uid of await approverIds(eventId, task.Item?.createdBy)) {
+          await storeNotification(uid, eventId, 'BUDGET_EXCEEDED',
+            `⚠ ${rupee(finalApproved)} approved for "${expense.reason}" takes approved money to ${rupee(approvedAfter)}, ${rupee(approvedAfter - money.budget)} over the ${rupee(money.budget)} event budget`,
+            { expenseId, taskId: expense.taskId, actorId: userId });
+        }
+      }
 
       const msg = verdict === 'declined'
         ? `Your request of ₹${expense.amount} for "${expense.reason}" was declined: ${reason}`
@@ -155,7 +174,7 @@ exports.handler = async (event) => {
           : `₹${finalApproved} approved for "${expense.reason}"`;
       await storeNotification(expense.requestedBy, eventId, 'EXPENSE_DECISION', msg,
         { expenseId, taskId: expense.taskId, actorId: userId });
-      return ok({ message: `Expense ${verdict}`, approvedAmount: finalApproved });
+      return ok({ message: `Expense ${verdict}`, approvedAmount: finalApproved, overBudget, approvedTotal: approvedAfter, budget: money.budget });
     }
 
     // POST /expenses/:expenseId/advance — approver hands over cash up front
@@ -203,23 +222,29 @@ exports.handler = async (event) => {
       }
       const receiptMismatch = receiptTotal != null && Math.abs(receiptTotal - spent) > Math.max(1, spent * 0.02);
 
+      // Event budget: everything else spent + this spend
+      const money = await eventMoney(eventId);
+      const spentAfter = money.spent - spentOf(expense) + spent;
+      const spentOverBudget = money.budget != null && spentAfter > money.budget;
+
       const values = {
         ':as': spent, ':ru': receiptUrl || expense.receiptUrl || null, ':rk': receiptKey || expense.receiptKey || null,
         ':re': receiptEtag || expense.receiptEtag || null, ':rt': receiptTotal, ':rm': receiptMismatch,
-        ':sn': String(note || '').slice(0, 300), ':la': now(), ':ov': overspent, ':df': duplicateFlag,
+        ':sn': String(note || '').slice(0, 300), ':la': now(), ':ov': overspent, ':df': duplicateFlag, ':sob': spentOverBudget,
       };
       await appendHistory({ action: expense.amountSpent != null ? 'spend_edited' : 'spend_logged', amountSpent: spent, previous: expense.amountSpent ?? null },
-        'SET amountSpent = :as, receiptUrl = :ru, receiptKey = :rk, receiptEtag = :re, receiptTotal = :rt, receiptMismatch = :rm, spendNote = :sn, spendLoggedAt = :la, overspent = :ov, duplicateFlag = :df',
+        'SET amountSpent = :as, receiptUrl = :ru, receiptKey = :rk, receiptEtag = :re, receiptTotal = :rt, receiptMismatch = :rm, spendNote = :sn, spendLoggedAt = :la, overspent = :ov, duplicateFlag = :df, spentOverBudget = :sob',
         values);
 
       // Tell the poster + admins: spend logged (and why it's flagged, if it is)
-      const flags = [overspent && `over the approved ₹${approvedCap(expense)}`, duplicateFlag && 'receipt used before', receiptMismatch && `receipt says ₹${receiptTotal}`].filter(Boolean);
+      const flags = [overspent && `over the approved ₹${approvedCap(expense)}`, duplicateFlag && 'receipt used before', receiptMismatch && `receipt says ₹${receiptTotal}`,
+        spentOverBudget && `event spending is now ${rupee(spentAfter)}, over the ${rupee(money.budget)} budget`].filter(Boolean);
       for (const uid of await approverIds(eventId, task.Item?.createdBy)) {
         await storeNotification(uid, eventId, flags.length ? 'EXPENSE_FLAG' : 'EXPENSE_LOGGED',
           `₹${spent} spent on "${expense.reason}"${flags.length ? ` ⚠ ${flags.join(', ')}` : ' — ready to settle'}`,
           { expenseId, taskId: expense.taskId, actorId: userId });
       }
-      return ok({ message: 'Spend logged', overspent, duplicateFlag, receiptTotal, receiptMismatch });
+      return ok({ message: 'Spend logged', overspent, duplicateFlag, receiptTotal, receiptMismatch, spentOverBudget });
     }
 
     // POST /expenses/:expenseId/settle — { method, reference?, note?, amountSpent? }
@@ -262,6 +287,34 @@ exports.handler = async (event) => {
 const { S3Client, HeadObjectCommand } = require('@aws-sdk/client-s3');
 const s3 = new S3Client({ region: process.env.REGION });
 let textractDisabled = false;
+
+// ─── Event budget ───────────────────────────────────────────────────────────
+// Money is checked against the event's budget (set when creating or editing
+// the event, or on the Money tab). Going over is allowed but never silent:
+// the approver is warned first, the expense is flagged, organisers are told.
+const COUNTS_AS_APPROVED = new Set(['approved', 'approved_different', 'settled']);
+const approvedOf = (e) => (COUNTS_AS_APPROVED.has(e.status) ? (e.approvedAmount ?? e.amount ?? 0) : 0);
+const spentOf = (e) => (e.status === 'declined' ? 0 : (e.amountSpent || 0));
+
+async function eventMoney(eventId) {
+  const [ev, res] = await Promise.all([
+    db.get(process.env.EVENTS_TABLE, { eventId }).then((r) => r.Item),
+    db.scanAll({ TableName: process.env.EXPENSES_TABLE, FilterExpression: 'eventId = :eid', ExpressionAttributeValues: { ':eid': eventId } }),
+  ]);
+  const all = res.Items || [];
+  const budget = Number(ev?.budget) > 0 ? Number(ev.budget) : null;
+  return {
+    budget, all,
+    approved: all.reduce((t, e) => t + approvedOf(e), 0),
+    spent: all.reduce((t, e) => t + spentOf(e), 0),
+  };
+}
+
+// What's left of the budget for this expense: the budget minus everything
+// else already approved (null when the event has no budget)
+const budgetLeftFor = (money, e) => (money.budget == null ? null : money.budget - (money.approved - approvedOf(e)));
+
+const rupee = (n) => `₹${Math.round(n).toLocaleString('en-IN')}`;
 
 async function approverIds(eventId, posterId) {
   const members = await db.query({
@@ -322,6 +375,8 @@ async function handleEventExpenses(eid, userId) {
   const names = Object.fromEntries((await Promise.all(userIds.map((id) => db.get(process.env.USERS_TABLE, { userId: id }).then((r) => r.Item).catch(() => null))))
     .filter(Boolean).map((u) => [u.userId, u.name]));
 
+  const budget = Number(ev.Item?.budget) > 0 ? Number(ev.Item.budget) : null;
+  const approvedTotal = all.reduce((t, e) => t + approvedOf(e), 0);
   const enrich = (e) => {
     const advance = e.advanceGiven || 0;
     const spent = e.amountSpent ?? null;
@@ -331,6 +386,8 @@ async function handleEventExpenses(eid, userId) {
       requesterName: names[e.requestedBy] || 'Member',
       taskTitle: tasks[e.taskId]?.title || '',
       canApprove: isAdmin || tasks[e.taskId]?.createdBy === userId,
+      budget,
+      budgetLeft: budget == null ? null : budget - (approvedTotal - approvedOf(e)),
       // + means the org owes the helper, − means the helper holds unused cash
       balance: live && spent != null ? spent - advance : live ? -advance : 0,
     };
@@ -347,8 +404,6 @@ async function handleEventExpenses(eid, userId) {
     if (e.status === 'pending') t.pending += 1;
     return t;
   }, { requested: 0, approved: 0, spent: 0, advanced: 0, settled: 0, pending: 0 });
-  const budget = Number(ev.Item?.budget) || null;
-
   const people = {};
   for (const e of all.map(enrich)) {
     if (e.status === 'declined') continue;
@@ -371,6 +426,8 @@ async function handleEventExpenses(eid, userId) {
     summary: isAdmin ? Object.values(people).sort((a, b) => b.owed - a.owed || b.holding - a.holding) : Object.values(people).filter((p) => p.userId === userId),
     totals, budget,
     overBudget: budget != null && totals.approved > budget,
+    spentOverBudget: budget != null && totals.spent > budget,
+    budgetLeft: budget == null ? null : budget - totals.approved,
     // legacy flat fields
     totalApproved: totals.approved, totalSpent: totals.spent,
   });

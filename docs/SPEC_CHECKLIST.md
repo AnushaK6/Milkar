@@ -131,7 +131,7 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 | ✅ | Full detail to poster/admins, totals to others | |
 | ✅ | Edits logged (audit trail) | |
 | ✅ | Duplicate receipt flag | S3 ETag match |
-| ✅ | Over-budget flag | Event budget + bar on Money tab |
+| ✅ | Event budget: asked for and checked | **Round 9:** before this, the budget could only be set from a link on the Money tab, and the only check was an "Over budget" label there (approved vs budget). Now: an optional budget is asked for when **creating** the event and can be changed in **Edit event** (and still on the Money tab). Money requests are checked against it: the approvers' notification says how much is left, the requester is told if it's more than what's left, and the approver sees *"Approving ₹X goes ₹Y over the event budget"* before approving (also when approving a different amount). Going over is allowed but flagged: the expense gets an *Over event budget* flag, organisers are told (in-app + email, `BUDGET_EXCEEDED`), and logged spending that takes the event's total spending over the budget is flagged too. The Money tab shows approved **and spent** against the budget, with how much is left |
 | 🟡 | Receipt reading with Textract (stretch) | AnalyzeExpense is in the code, but the SCP blocks it; it switches itself off when denied |
 
 ## 9. AI suggestions
@@ -149,7 +149,7 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 | ✅ | Mobile-first + bottom nav with five tabs | **Round 3:** Home · Board · Updates · People · Money, with an unread badge |
 | ✅ | Home / event board, task detail, updates, people, money | Redesign: neutral violet/coral brand, Plus Jakarta Sans + Noto for Indian scripts, bottom-sheet dialogs, floating nav, skeleton loaders. **Each event has an occasion theme** (Celebration, Birthday, Wedding, New Year, Christmas, Festival, Get-together, Community drive, Sports day) that colours its screens |
 | ✅ | Sign-in, profile, language selector, task creation with confirm step | |
-| ✅ | Event settings for creator/admins | `EventEditModal` (name, dates, place, budget) |
+| ✅ | Event settings for creator/admins | `EventEditModal` (occasion, name, dates, place, description; **round 9:** budget, which wasn't actually in it before) |
 | ✅ | Summary screen at the end | Personal note, stats, leaderboard, money |
 | ✅ | Installable PWA | vite-plugin-pwa |
 

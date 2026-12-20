@@ -195,6 +195,10 @@ exports.handler = async (event) => {
       if (!isIsoDate(start)) return err('A valid start date is required');
       if (endDate && !isIsoDate(endDate)) return err('End date is not a valid date');
       if (endDate && endDate.slice(0, 10) < start.slice(0, 10)) return err('End date cannot be before the start date');
+      // Optional money budget for the whole event (₹); expenses are checked against it
+      const hasBudget = body.budget !== undefined && body.budget !== null && body.budget !== '';
+      if (hasBudget && !(Number(body.budget) > 0 && Number(body.budget) <= 1e8)) return err('Budget must be an amount more than 0');
+      const budget = hasBudget ? Math.round(Number(body.budget)) : null;
 
       const eventId = uuidv4();
       const inviteCode = Math.random().toString(36).substring(2, 8).toUpperCase();
@@ -204,7 +208,7 @@ exports.handler = async (event) => {
         date: endDate || start, // legacy single-date field = event end (used for expiry)
         startDate: start,
         endDate: endDate || start,
-        place: place || '', description: description || '', theme,
+        place: place || '', description: description || '', theme, budget,
         inviteCode, invitedEmails: [], status: 'active', createdBy: userId,
         createdAt: new Date().toISOString(),
       };

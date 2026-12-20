@@ -18,10 +18,18 @@ export const phoneError = (v?: string) => {
 export const nameError = (v: string, what = 'Name', min = 2) =>
   v.trim().length < min ? `${what} must be at least ${min} characters` : null;
 
-export const eventError = ({ name, startDate, endDate }: { name: string; startDate: string; endDate?: string }) =>
+/** Optional event budget in ₹: empty is fine, otherwise a sensible positive amount */
+export const budgetError = (v: string | number | null | undefined) => {
+  if (v === '' || v === null || v === undefined) return null;
+  const n = Number(v);
+  return n > 0 && n <= 1e8 ? null : 'Budget must be an amount more than 0';
+};
+
+export const eventError = ({ name, startDate, endDate, budget }: { name: string; startDate: string; endDate?: string; budget?: string }) =>
   nameError(name, 'Event name') ||
   (!startDate ? 'Pick a start date' : null) ||
-  (endDate && endDate < startDate ? "End date can't be before the start date" : null);
+  (endDate && endDate < startDate ? "End date can't be before the start date" : null) ||
+  budgetError(budget);
 
 export const taskError = ({ title, peopleNeeded, deadline, originalDeadline }: { title: string; peopleNeeded: number; deadline?: string; originalDeadline?: string }) => {
   if (title.trim().length < 3) return 'Give the task a short title (at least 3 characters)';

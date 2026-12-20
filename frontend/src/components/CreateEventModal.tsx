@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { X, ArrowRight, Calendar, MapPin } from 'lucide-react';
+import { X, ArrowRight, Calendar, MapPin, IndianRupee } from 'lucide-react';
 import { api } from '../lib/api';
 import toast from 'react-hot-toast';
 import { eventError } from '../lib/validate';
@@ -19,12 +19,14 @@ export function CreateEventModal({ onClose, onCreated, initialTheme }: Props) {
   const [endDate, setEndDate] = useState('');
   const [place, setPlace] = useState('');
   const [description, setDescription] = useState('');
+  const [budget, setBudget] = useState('');
   const [theme, setTheme] = useState(initialTheme || 'celebration');
   const [created, setCreated] = useState<Event | null>(null);
 
   const createMutation = useMutation({
     mutationFn: () => api.post<Event>('/events', {
       name, startDate, endDate: endDate || startDate, place, description, theme,
+      budget: budget === '' ? null : Number(budget),
     }),
     onSuccess: (ev) => { setCreated({ ...ev, theme: ev.theme || theme }); confetti({ count: 90 }); },
     onError: (e: Error) => toast.error(e.message),
@@ -79,7 +81,14 @@ export function CreateEventModal({ onClose, onCreated, initialTheme }: Props) {
             </div>
             <input className="input" placeholder="Place" maxLength={120} value={place} onChange={(e) => setPlace(e.target.value)} />
             <textarea className="input resize-none h-16" placeholder="Description (optional)" maxLength={1000} value={description} onChange={(e) => setDescription(e.target.value)} />
-            <button onClick={() => { const bad = eventError({ name, startDate, endDate }); if (bad) { toast.error(bad); return; } createMutation.mutate(); }} disabled={!name.trim() || !startDate || createMutation.isPending} className="btn-primary w-full">
+            <div>
+              <div className="relative">
+                <IndianRupee size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                <input className="input !pl-9" type="number" inputMode="numeric" min={1} placeholder="Budget for the event (optional)" value={budget} onChange={(e) => setBudget(e.target.value)} />
+              </div>
+              <p className="text-[11px] text-gray-400 mt-1 px-1">Money requests are checked against it: approvers are warned before going over, and it's flagged if they do.</p>
+            </div>
+            <button onClick={() => { const bad = eventError({ name, startDate, endDate, budget }); if (bad) { toast.error(bad); return; } createMutation.mutate(); }} disabled={!name.trim() || !startDate || createMutation.isPending} className="btn-primary w-full">
               {createMutation.isPending ? 'Creating…' : <>Create &amp; invite people <ArrowRight size={16} /></>}
             </button>
           </div>

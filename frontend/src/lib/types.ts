@@ -141,6 +141,13 @@ export interface Expense {
   receiptMismatch?: boolean;
   overspent?: boolean;
   duplicateFlag?: boolean;
+  /** Approving it took the event's approved money over the budget */
+  approvedOverBudget?: boolean;
+  /** Logging this spend took the event's total spending over the budget */
+  spentOverBudget?: boolean;
+  /** The event budget, and how much of it is left for this request (approvers only) */
+  budget?: number | null;
+  budgetLeft?: number | null;
   balance?: number;
   createdAt: string;
   settledAt?: string;

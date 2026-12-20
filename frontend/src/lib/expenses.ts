@@ -7,5 +7,5 @@ export const expenseStage = (e: Expense) => {
   if (e.status === 'settled') return 'settled';
   return e.amountSpent != null ? 'to_settle' : 'awaiting_spend';
 };
-export const expenseFlagged = (e: Expense) => !!(e.overspent || e.duplicateFlag || e.receiptMismatch);
+export const expenseFlagged = (e: Expense) => !!(e.overspent || e.duplicateFlag || e.receiptMismatch || e.approvedOverBudget || e.spentOverBudget);
 
