@@ -1,4 +1,5 @@
-import { themeStyle } from '../lib/themes';
+import { themeStyle, themeOf } from '../lib/themes';
+import { OccasionDecor } from '../components/OccasionDecor';
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -134,6 +135,7 @@ export function EventScreen() {
     : '';
 
   const memberMap = Object.fromEntries(members.map((m) => [m.userId, m]));
+  const occasion = themeOf(event?.theme);
 
   const forYou = [
     unreadHere > 0 && { key: 'notifs', emoji: '🔔', title: `${unreadHere} new update${unreadHere > 1 ? 's' : ''}`, sub: unreadList[0]?.message || unreadList[0]?.text || 'Tap to see', tone: 'from-violet-600 to-indigo-600', onClick: () => setShowNotifications(true) },
@@ -152,15 +154,17 @@ export function EventScreen() {
   const COLLAPSED = 4;
 
   return (
-    <div className="min-h-screen bg-gray-50 pb-24">
-      {/* Header + hero */}
+    <div className="min-h-screen pb-24">
+      {/* Header + hero, dressed in the event's occasion */}
       <div className="festive-header px-4 pt-10 pb-8" style={themeStyle(event?.theme)}>
+        {event && <OccasionDecor theme={event.theme} />}
         <div className="max-w-6xl mx-auto">
           <div className="flex items-center gap-2 mb-3">
             <button onClick={() => navigate('/')} className="p-2 glass-chip" title="All events"><ArrowLeft size={18} /></button>
             <div className="flex-1 min-w-0">
-              {event ? <h1 className="text-xl font-extrabold truncate">{event.name}</h1> : <div className="h-6 w-44 rounded-lg skeleton opacity-40" />}
+              {event ? <h1 className="text-xl sm:text-2xl font-extrabold truncate">{event.name}</h1> : <div className="h-6 w-44 rounded-lg skeleton opacity-40" />}
               <p className="text-white/80 text-xs truncate">{dateRange} {event?.place && `· ${event.place}`}</p>
+              {event && <p className="text-white/90 text-xs sm:text-sm mt-0.5 truncate" style={{ fontFamily: 'var(--font-display)' }}>{occasion.emoji} {occasion.tagline}</p>}
             </div>
             <button onClick={() => setShowNotifications(true)} className="relative p-2 glass-chip">
               <Bell size={16} />
@@ -186,6 +190,7 @@ export function EventScreen() {
                 {lateCount > 0 && <span className="text-xs bg-rose-500/80 px-2 py-0.5 rounded-full">⚠ {lateCount} late</span>}
                 <span className="text-xs bg-white/20 px-2 py-0.5 rounded-full">👥 {membersLoading && !members.length ? '…' : members.filter((m) => m.status === 'approved').length}</span>
                 {event?.role && <span className="text-xs bg-white/20 px-2 py-0.5 rounded-full capitalize">{event.role}</span>}
+                {event && <span className="text-xs bg-white/20 px-2 py-0.5 rounded-full">{occasion.emoji} {occasion.label}</span>}
               </div>
             </div>
             <div className="flex flex-col gap-1.5 items-end">
@@ -232,7 +237,7 @@ export function EventScreen() {
         {/* For you strip */}
         {approvedMember && (
           <div className="mt-5">
-            <h2 className="px-4 text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">✨ For you</h2>
+            <h2 className="px-4 text-xs font-sans font-bold text-gray-500 uppercase tracking-wider mb-2">✨ For you</h2>
             <div className="flex gap-3 overflow-x-auto no-scrollbar px-4 pb-1">
               {forYou.map((c) => (
                 <button key={c.key} onClick={c.onClick}

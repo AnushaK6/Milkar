@@ -1,4 +1,5 @@
 import { themeStyle } from '../lib/themes';
+import { OccasionDecor } from '../components/OccasionDecor';
 import { PersonName, Avatar } from '../components/PersonSheet';
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
@@ -93,8 +94,9 @@ export function PeopleScreen() {
   const roleBadge = { creator: 'bg-purple-100 text-purple-700', admin: 'bg-blue-100 text-blue-700', member: 'bg-gray-100 text-gray-500' };
 
   return (
-    <div className="min-h-screen bg-gray-50 pb-24">
+    <div className="min-h-screen pb-24">
       <div className="festive-header px-4 pt-12 pb-6" style={themeStyle(event?.theme)}>
+        <OccasionDecor theme={event?.theme} watermark={false} />
         <div className="flex items-center gap-3 max-w-2xl mx-auto">
           <button onClick={() => navigate(`/events/${eventId}`)} className="p-2 glass-chip"><ArrowLeft size={18} /></button>
           <h1 className="text-lg font-bold flex-1">People</h1>

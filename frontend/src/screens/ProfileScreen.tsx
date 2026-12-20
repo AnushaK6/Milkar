@@ -49,7 +49,7 @@ export function ProfileScreen() {
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 pb-28">
+    <div className="min-h-screen pb-28">
       <div className="festive-header px-4 pt-10 pb-20">
         <div className="max-w-xl mx-auto">
           <div className="flex items-center gap-3">

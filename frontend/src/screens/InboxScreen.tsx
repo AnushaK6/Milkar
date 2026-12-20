@@ -49,7 +49,7 @@ export function InboxScreen() {
   ];
 
   return (
-    <div className="min-h-screen bg-gray-50 pb-12">
+    <div className="min-h-screen pb-12">
       <div className="festive-header px-4 pt-10 pb-6">
         <div className="max-w-2xl mx-auto">
           <div className="flex items-center gap-3">

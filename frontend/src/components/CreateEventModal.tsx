@@ -9,17 +9,17 @@ import { THEMES, themeOf, themeStyle } from '../lib/themes';
 import { InvitePanel } from './InviteModal';
 import { confetti } from '../lib/confetti';
 
-interface Props { onClose: () => void; onCreated: (ev?: Event) => void; }
+interface Props { onClose: () => void; onCreated: (ev?: Event) => void; initialTheme?: string; }
 
 // Two steps: details (with an occasion theme and a live preview), then the same
 // invite panel used inside the event — email invites, WhatsApp, link and code.
-export function CreateEventModal({ onClose, onCreated }: Props) {
+export function CreateEventModal({ onClose, onCreated, initialTheme }: Props) {
   const [name, setName] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [place, setPlace] = useState('');
   const [description, setDescription] = useState('');
-  const [theme, setTheme] = useState('celebration');
+  const [theme, setTheme] = useState(initialTheme || 'celebration');
   const [created, setCreated] = useState<Event | null>(null);
 
   const createMutation = useMutation({

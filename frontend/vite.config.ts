@@ -13,8 +13,8 @@ export default defineConfig({
         name: 'Milkar — plan it together',
         short_name: 'Milkar',
         description: 'Share out the jobs for birthdays, weddings, parties and community drives',
-        theme_color: '#6d28d9',
-        background_color: '#ffffff',
+        theme_color: '#2d35a2',
+        background_color: '#f8f7f4',
         display: 'standalone',
         orientation: 'portrait',
         icons: [

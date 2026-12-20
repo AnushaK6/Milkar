@@ -1,4 +1,5 @@
-import { themeStyle, themeOf } from '../lib/themes';
+import { themeStyle, themeOf, useOccasion } from '../lib/themes';
+import { OccasionDecor } from '../components/OccasionDecor';
 import { VoiceTranscript } from '../components/VoiceTranscript';
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
@@ -80,6 +81,8 @@ export function TaskDetailScreen() {
   const { data: expenses = [], refetch: refetchExpenses } = useQuery({ queryKey: ['expenses', taskId], queryFn: () => api.get<Expense[]>(`/tasks/${taskId}/expenses`), enabled: !!task });
   const { data: event } = useQuery({ queryKey: ['event', task?.eventId], queryFn: () => api.get<Event>(`/events/${task!.eventId}`), enabled: !!task?.eventId });
   const { data: members = [] } = useQuery({ queryKey: ['members', task?.eventId], queryFn: () => api.get<Member[]>(`/events/${task!.eventId}/members`), enabled: !!task?.eventId });
+  // The task page wears its event's occasion too
+  useOccasion(event ? event.theme || 'celebration' : undefined);
 
   const myId = user?.userId;
   const isClaimer = task?.claimedBy?.includes(myId || '') || false;
@@ -184,8 +187,9 @@ export function TaskDetailScreen() {
   const canAct = !ended && (event?.memberStatus ?? 'approved') === 'approved';
 
   return (
-    <div className="min-h-screen bg-gray-50 pb-10">
+    <div className="min-h-screen pb-10">
       <div className="festive-header px-4 pt-10 pb-7" style={isLate ? { backgroundImage: 'linear-gradient(125deg,#be123c,#dc2626)' } : themeStyle(event?.theme)}>
+        {event && <OccasionDecor theme={event.theme} watermark={false} />}
         <div className="flex items-center gap-3 mb-3 max-w-3xl mx-auto">
           <button onClick={() => navigate(-1)} className="p-2 glass-chip"><ArrowLeft size={18} /></button>
           <div className="flex-1 min-w-0">

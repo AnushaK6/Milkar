@@ -1,26 +1,84 @@
 @import "tailwindcss";
 
-/* Brand: a neutral violet with coral accents, so the app suits any occasion.
-   (The codebase uses the `indigo` scale for brand colour, re-pointed here.)
-   Each event's header picks up its own occasion theme (lib/themes.ts). */
+/* Brand: cobalt with coral accents, on warm paper, so the app suits any
+   occasion. (The codebase uses the `indigo` scale for the main colour and
+   `pink` for the accent; both are re-pointed here.) Inside an event the whole
+   page takes that event's occasion colours — see "Occasion theming" below. */
 @theme {
-  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, "Noto Sans Devanagari", "Noto Sans Tamil", "Noto Sans Telugu", "Noto Sans Bengali", sans-serif;
-  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, "Noto Sans Devanagari", sans-serif;
-  --color-indigo-50: #f5f3ff;
-  --color-indigo-100: #ede9fe;
-  --color-indigo-200: #ddd6fe;
-  --color-indigo-300: #c4b5fd;
-  --color-indigo-400: #a78bfa;
-  --color-indigo-500: #8b5cf6;
-  --color-indigo-600: #7c3aed;
-  --color-indigo-700: #6d28d9;
-  --color-indigo-800: #5b21b6;
-  --color-indigo-900: #4c1d95;
-  --color-gray-50: #f7f6fb;
-  --color-gray-100: #efedf5;
-  --color-gray-200: #e4e1ec;
-  --shadow-soft: 0 1px 2px rgba(30, 16, 60, .04), 0 8px 24px -12px rgba(76, 29, 149, .18);
-  --shadow-lift: 0 2px 4px rgba(30, 16, 60, .05), 0 18px 40px -16px rgba(76, 29, 149, .30);
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, "Noto Sans Devanagari", "Noto Sans Tamil", "Noto Sans Telugu", "Noto Sans Bengali", sans-serif;
+  --font-display: "Bricolage Grotesque", "DM Sans", ui-sans-serif, system-ui, "Noto Sans Devanagari", sans-serif;
+  --color-indigo-50: #f0f4ff;
+  --color-indigo-100: #e0e8ff;
+  --color-indigo-200: #c7d4fe;
+  --color-indigo-300: #a3b5fc;
+  --color-indigo-400: #7b8ff8;
+  --color-indigo-500: #5869f1;
+  --color-indigo-600: #3f4de4;
+  --color-indigo-700: #333dc9;
+  --color-indigo-800: #2d35a2;
+  --color-indigo-900: #2a3280;
+  --color-pink-50: #fff3f0;
+  --color-pink-100: #ffe3dc;
+  --color-pink-200: #ffc9bb;
+  --color-pink-300: #ffa48d;
+  --color-pink-400: #ff7a5c;
+  --color-pink-500: #fa5a3a;
+  --color-pink-600: #e8411f;
+  --color-pink-700: #c33317;
+  --color-pink-800: #9e2c18;
+  --color-pink-900: #822919;
+  --color-gray-50: #f8f7f4;
+  --color-gray-100: #f0eee9;
+  --color-gray-200: #e5e2dc;
+  --shadow-soft: 0 1px 2px rgba(20, 22, 50, .04), 0 8px 24px -12px color-mix(in oklab, var(--color-indigo-900) 22%, transparent);
+  --shadow-lift: 0 2px 4px rgba(20, 22, 50, .05), 0 18px 40px -16px color-mix(in oklab, var(--color-indigo-900) 34%, transparent);
+}
+
+/* ── Occasion theming ───────────────────────────────────────────────────────
+   useOccasion() (lib/themes.ts) sets data-occasion plus --occ-* on <html>.
+   Every brand shade is then mixed from the occasion's two colours, so all the
+   existing indigo/pink classes, buttons, tabs and focus rings follow along. */
+:root { --page-bg: #f8f7f4; }
+html[data-occasion] {
+  --page-bg: var(--occ-bg);
+  --font-display: var(--occ-font);
+  --color-gray-50: color-mix(in oklab, var(--occ-bg) 70%, #f3f1ed);
+  --color-indigo-50: color-mix(in oklab, var(--occ-primary) 6%, white);
+  --color-indigo-100: color-mix(in oklab, var(--occ-primary) 12%, white);
+  --color-indigo-200: color-mix(in oklab, var(--occ-primary) 24%, white);
+  --color-indigo-300: color-mix(in oklab, var(--occ-primary) 40%, white);
+  --color-indigo-400: color-mix(in oklab, var(--occ-primary) 60%, white);
+  --color-indigo-500: color-mix(in oklab, var(--occ-primary) 80%, white);
+  --color-indigo-600: var(--occ-primary);
+  --color-indigo-700: color-mix(in oklab, var(--occ-primary) 84%, black);
+  --color-indigo-800: color-mix(in oklab, var(--occ-primary) 70%, black);
+  --color-indigo-900: color-mix(in oklab, var(--occ-primary) 56%, black);
+  --color-pink-50: color-mix(in oklab, var(--occ-accent) 8%, white);
+  --color-pink-100: color-mix(in oklab, var(--occ-accent) 16%, white);
+  --color-pink-200: color-mix(in oklab, var(--occ-accent) 32%, white);
+  --color-pink-300: color-mix(in oklab, var(--occ-accent) 52%, white);
+  --color-pink-400: color-mix(in oklab, var(--occ-accent) 76%, white);
+  --color-pink-500: var(--occ-accent);
+  --color-pink-600: color-mix(in oklab, var(--occ-accent) 88%, black);
+  --color-pink-700: color-mix(in oklab, var(--occ-accent) 74%, black);
+  --color-pink-800: color-mix(in oklab, var(--occ-accent) 60%, black);
+  --color-pink-900: color-mix(in oklab, var(--occ-accent) 48%, black);
+}
+/* The occasion's pattern, very faint, behind everything on the page */
+html[data-occasion] body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-color: var(--color-indigo-600);
+  opacity: .055;
+  -webkit-mask-image: var(--occ-pattern);
+  mask-image: var(--occ-pattern);
+  -webkit-mask-size: 150px 150px;
+  mask-size: 150px 150px;
+  -webkit-mask-repeat: repeat;
+  mask-repeat: repeat;
 }
 
 @layer base {
@@ -28,14 +86,15 @@
   body {
     @apply h-full text-gray-900 font-sans antialiased;
     background:
-      radial-gradient(1200px 500px at 100% -10%, rgba(236, 72, 153, .07), transparent 60%),
-      radial-gradient(900px 500px at -10% 10%, rgba(124, 58, 237, .07), transparent 60%),
-      #f7f6fb;
+      radial-gradient(1200px 520px at 100% -10%, color-mix(in oklab, var(--color-pink-400) 9%, transparent), transparent 60%),
+      radial-gradient(900px 520px at -10% 10%, color-mix(in oklab, var(--color-indigo-400) 9%, transparent), transparent 60%),
+      var(--page-bg);
     background-attachment: fixed;
   }
   #root { @apply h-full; }
   h1, h2, h3 { letter-spacing: -0.015em; }
-  :focus-visible { outline: 2px solid #8b5cf6; outline-offset: 2px; border-radius: 8px; }
+  h1, h2 { font-family: var(--font-display); }
+  :focus-visible { outline: 2px solid var(--color-indigo-500); outline-offset: 2px; border-radius: 8px; }
 }
 
 @layer utilities {
@@ -48,8 +107,9 @@
   .animate-pop { animation: milkar-pop .2s cubic-bezier(.2, .9, .3, 1.2); }
   .animate-sheet { animation: milkar-sheet .28s cubic-bezier(.2, .9, .3, 1); }
   .animate-fade-up { animation: milkar-fade-up .35s ease-out both; }
+  .animate-float { animation: milkar-float 6s ease-in-out infinite; }
   .skeleton {
-    background: linear-gradient(90deg, #efedf5 0%, #f7f6fb 50%, #efedf5 100%);
+    background: linear-gradient(90deg, var(--color-gray-100) 0%, var(--color-gray-50) 50%, var(--color-gray-100) 100%);
     background-size: 200% 100%;
     animation: milkar-shimmer 1.2s linear infinite;
   }
@@ -95,23 +155,27 @@
   }
   .section-title {
     @apply text-[11px] font-bold text-gray-500 uppercase tracking-[.12em];
+    font-family: var(--font-sans);
   }
 
   /* Page header: occasion gradient (inline style from themeStyle) with a soft
-     curved bottom. Falls back to the brand gradient. */
+     curved bottom. Falls back to the current brand / occasion colours. */
   .festive-header {
     color: white;
     position: relative;
-    background-color: #6d28d9;
+    background-color: var(--color-indigo-800);
     background-image:
       radial-gradient(circle at 14px 14px, rgba(255,255,255,.12) 1.5px, transparent 2px),
-      radial-gradient(circle at 90% -10%, rgba(255,255,255,.28), transparent 45%),
-      linear-gradient(125deg, #6d28d9 0%, #db2777 55%, #f97316 100%);
-    background-size: 28px 28px, 100% 100%, 100% 100%;
+      radial-gradient(circle at 90% -10%, rgba(255,255,255,.24), transparent 45%),
+      radial-gradient(600px 260px at 100% 120%, color-mix(in oklab, var(--color-pink-500) 75%, transparent), transparent 70%),
+      linear-gradient(125deg, var(--color-indigo-900) 0%, var(--color-indigo-700) 55%, var(--color-indigo-500) 100%);
+    background-size: 28px 28px, 100% 100%, 100% 100%, 100% 100%;
     border-bottom-left-radius: 28px;
     border-bottom-right-radius: 28px;
-    box-shadow: 0 18px 40px -24px rgba(76, 29, 149, .55);
+    box-shadow: 0 18px 40px -24px color-mix(in oklab, var(--color-indigo-900) 60%, transparent);
   }
+  /* Header content sits above the decorative layer (OccasionDecor) */
+  .festive-header > :where(:not(.occasion-decor)) { position: relative; }
 
   /* Bottom sheets / dialogs */
   .sheet-backdrop {
@@ -129,7 +193,8 @@
 @keyframes milkar-pop { 0% { transform: scale(.94); opacity: 0 } 100% { transform: scale(1); opacity: 1 } }
 @keyframes milkar-sheet { 0% { transform: translateY(24px); opacity: 0 } 100% { transform: translateY(0); opacity: 1 } }
 @keyframes milkar-fade-up { 0% { transform: translateY(8px); opacity: 0 } 100% { transform: translateY(0); opacity: 1 } }
+@keyframes milkar-float { 0%, 100% { transform: translateY(0) rotate(var(--r, 0deg)) } 50% { transform: translateY(-6px) rotate(var(--r, 0deg)) } }
 @keyframes milkar-shimmer { 0% { background-position: 200% 0 } 100% { background-position: -200% 0 } }
 @media (prefers-reduced-motion: reduce) {
-  .animate-pop, .animate-sheet, .animate-fade-up, .skeleton { animation: none; }
+  .animate-pop, .animate-sheet, .animate-fade-up, .animate-float, .skeleton { animation: none; }
 }

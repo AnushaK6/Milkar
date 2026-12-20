@@ -1,4 +1,5 @@
 import { themeStyle } from '../lib/themes';
+import { OccasionDecor } from '../components/OccasionDecor';
 import { useMemo, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation } from '@tanstack/react-query';
@@ -83,8 +84,9 @@ export function MoneyScreen() {
   const budgetPct = budget && totals ? Math.min(100, (totals.approved / budget) * 100) : 0;
 
   return (
-    <div className="min-h-screen bg-gray-50 pb-20">
+    <div className="min-h-screen pb-20">
       <div className="festive-header px-4 pt-12 pb-7" style={themeStyle(event?.theme)}>
+        <OccasionDecor theme={event?.theme} />
         <div className="flex items-center gap-3 mb-4">
           <button onClick={() => navigate(`/events/${eventId}`)} className="p-2 glass-chip"><ArrowLeft size={18} /></button>
           <h1 className="text-lg font-bold flex-1">{t('money')}</h1>

@@ -4,7 +4,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, CalendarDays, MapPin, Hourglass, Mail, Check, X, UserX } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { api } from '../lib/api';
-import { themeStyle, themeOf } from '../lib/themes';
+import { themeStyle, themeOf, useOccasion } from '../lib/themes';
+import { OccasionDecor } from './OccasionDecor';
 import { useAuth } from '../contexts/AuthContext';
 import { confetti } from '../lib/confetti';
 import type { Event } from '../lib/types';
@@ -32,6 +33,8 @@ export function EventGate({ children }: { children: ReactNode }) {
     refetchInterval: (q) => (q.state.data?.memberStatus === 'pending' ? 5000 : false),
     refetchIntervalInBackground: false,
   });
+  // Every screen inside the event wears its occasion (colours, font, pattern)
+  useOccasion(event ? event.theme || 'celebration' : undefined);
 
   // pending → approved while this screen is open: celebrate and open the event
   const wasPending = useRef(false);
@@ -49,7 +52,7 @@ export function EventGate({ children }: { children: ReactNode }) {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-gray-50">
+      <div className="min-h-screen">
         <div className="festive-header px-4 pt-12 pb-10"><div className="skeleton h-6 w-40 rounded-lg opacity-40" /></div>
         <div className="p-4 space-y-3 max-w-2xl mx-auto">{[0, 1, 2].map((i) => <div key={i} className="skeleton h-20 rounded-2xl" />)}</div>
       </div>
@@ -63,7 +66,7 @@ export function EventGate({ children }: { children: ReactNode }) {
 function NotMember({ message }: { message?: string }) {
   const navigate = useNavigate();
   return (
-    <div className="min-h-screen bg-gray-50 flex items-center justify-center p-6">
+    <div className="min-h-screen flex items-center justify-center p-6">
       <div className="card p-6 max-w-sm w-full text-center space-y-3">
         <UserX className="mx-auto text-gray-400" size={36} />
         <p className="font-semibold text-gray-900">{message || "You're not part of this event"}</p>
@@ -106,8 +109,9 @@ function OutsideView({ event }: { event: Event }) {
   });
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen">
       <div className="festive-header px-4 pt-12 pb-10" style={themeStyle(event.theme)}>
+        <OccasionDecor theme={event.theme} />
         <button onClick={() => navigate('/')} className="p-2 glass-chip mb-4" aria-label="Back"><ArrowLeft size={18} /></button>
         <p className="text-white/80 text-sm">{theme.emoji} {invited ? "You're invited" : 'Join request sent'}</p>
         <h1 className="text-2xl font-extrabold mt-1">{event.name}</h1>

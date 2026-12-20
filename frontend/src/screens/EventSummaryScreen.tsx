@@ -1,4 +1,5 @@
 import { themeStyle, themeOf } from '../lib/themes';
+import { OccasionDecor } from '../components/OccasionDecor';
 import { renderThankYouCard } from '../lib/shareCard';
 import { PersonName, Avatar } from '../components/PersonSheet';
 import { confetti } from '../lib/confetti';
@@ -99,6 +100,7 @@ export function EventSummaryScreen() {
 
   return (
     <div className="min-h-screen festive-header !rounded-none text-white" style={themeStyle(data?.event.theme)}>
+      <OccasionDecor theme={data?.event.theme} className="inset-x-0 top-0 h-80" />
       <div className="px-4 pt-12 pb-6 max-w-2xl mx-auto">
         <div className="flex items-center gap-3 mb-5">
           <button onClick={() => navigate(-1)} className="p-1 -ml-1"><ArrowLeft size={20} /></button>
