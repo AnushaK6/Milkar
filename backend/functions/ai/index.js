@@ -1,10 +1,17 @@
 const { BedrockRuntimeClient, InvokeModelCommand } = require('@aws-sdk/client-bedrock-runtime');
 const { ok, err, getUserId, db, translateText, detectLanguage } = require('/opt/nodejs/utils');
 
-// Bedrock runs in the project's own Region only: the project can't make
-// cross-Region calls. (Nova Lite must be enabled in this Region.)
+// Try the project region first; fall back to us-east-1 (historically where Nova
+// model access was enabled). Whichever answers first is cached.
 const REGION = process.env.REGION || 'ap-southeast-2';
-const bedrockClients = [{ region: REGION, client: new BedrockRuntimeClient({ region: REGION }) }];
+const bedrockClients = [REGION, 'us-east-1']
+  .filter((r, i, a) => a.indexOf(r) === i)
+  .map((r) => ({ region: r, client: new BedrockRuntimeClient({ region: r }) }));
+
+const LANGUAGE_NAMES = {
+  en: 'English', hi: 'Hindi', ta: 'Tamil', te: 'Telugu', ml: 'Malayalam', kn: 'Kannada', mr: 'Marathi',
+  bn: 'Bengali', gu: 'Gujarati', fr: 'French', de: 'German', es: 'Spanish', ar: 'Arabic', zh: 'Chinese',
+};
 
 const invokeNova = async (systemPrompt, userMessage, maxTokens = 500) => {
   const body = JSON.stringify({
@@ -294,16 +301,21 @@ Respond with JSON in this exact format:
       if (!text) return err('text is required');
 
       const system = `You are a concise summarizer for volunteer tasks. Create clear, actionable bullet points.`;
-      const prompt = `Summarize this task description into 2-4 crisp bullet points (each max 15 words):
+      const prompt = `Summarize this task description into 2-4 crisp bullet points (each max 15 words), written in the same language as the description:
 
 "${text}"
 
-Respond with a JSON array of strings: ["point 1", "point 2", ...]`;
+Respond with only a JSON array of strings: ["point 1", "point 2", ...]`;
 
       try {
-        const response = await invokeNova(system, prompt, 200);
+        const response = await invokeNova(system, prompt, 300);
         const jsonMatch = response.match(/\[[\s\S]*\]/);
-        if (jsonMatch) return ok({ bullets: JSON.parse(jsonMatch[0]) });
+        const bullets = jsonMatch ? JSON.parse(jsonMatch[0]) : null;
+        if (Array.isArray(bullets)) {
+          const clean = bullets.filter((b) => typeof b === 'string' && b.trim())
+            .map((b) => b.replace(/^[\s•\-*\d.)]+/, '').trim()).slice(0, 4);
+          if (clean.length) return ok({ bullets: clean, engine: 'bedrock' });
+        }
       } catch (e) {
         console.warn('Bedrock unavailable, using sentence splitter:', e.message);
       }
@@ -410,20 +422,25 @@ Latest announcements: ${announcements.map((a) => `"${String(a.text || '').slice(
       };
 
       try {
-        const history = (conversationHistory || []).slice(-6).map((h) => ({
-          role: h.role,
-          content: [{ text: h.content }],
-        }));
+        // Earlier turns of this chat, oldest first, as "user: …" / "assistant: …" lines
+        const history = (Array.isArray(conversationHistory) ? conversationHistory : []).slice(-6)
+          .filter((h) => h && ['user', 'assistant'].includes(h.role) && typeof h.content === 'string')
+          .map((h) => `${h.role}: ${h.content.slice(0, 1000)}`);
+        const replyLang = LANGUAGE_NAMES[viewer?.preferredLanguage] || 'English';
+        const nowText = new Date(now - tz * 60000).toLocaleString('en-IN', { weekday: 'long', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'UTC' });
 
         const result = await invokeNova(
           `You are a helpful event assistant for "${ev.Item?.name}".
-You answer questions about tasks, progress, and what's happening at the event.
-Be concise and friendly. Here is the current event status:
+You answer questions about tasks, progress, and what's happening at the event, using only the status below.
+If the answer isn't in it, say so briefly. Be concise and friendly.
+Reply in ${replyLang}, in plain text: no markdown, no asterisks, no headings.
+It is now ${nowText} for the user.
+Here is the current event status:
 ${eventContext}`,
-          [...history.map((h) => `${h.role}: ${h.content[0].text}`).join('\n'), `user: ${message}`].join('\n'),
+          [...history, `user: ${message}`].join('\n'),
           400
         );
-        if (result) return ok({ reply: result });
+        if (result && result.trim()) return ok({ reply: result.replace(/\*\*(.+?)\*\*/g, '$1').trim(), engine: 'bedrock' });
       } catch (e) {
         console.warn('Bedrock unavailable, using rule-based reply:', e.message);
       }

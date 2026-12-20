@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { X, Send, Sparkles, Loader2 } from 'lucide-react';
 import { api } from '../lib/api';
 
-interface Msg { role: 'user' | 'assistant'; content: string }
+// engine 'bedrock': already written in the reader's language, so the app's
+// screen translator leaves it alone; rule-based replies are English and get translated.
+interface Msg { role: 'user' | 'assistant'; content: string; engine?: string }
 
 const SUGGESTIONS = ['What needs people?', "What's late?", 'What am I on?', "What's due today?", 'Any announcements?'];
 
@@ -19,15 +21,15 @@ export function AskMilkar({ eventId, eventName, onClose }: { eventId: string; ev
   const ask = async (q: string) => {
     const message = q.trim();
     if (!message || busy) return;
-    const history = msgs.slice(-6);
+    const history = msgs.slice(-6).map(({ role, content }) => ({ role, content }));
     setMsgs((m) => [...m, { role: 'user', content: message }]);
     setText('');
     setBusy(true);
     try {
-      const r = await api.post<{ reply: string }>('/ai/chat', {
+      const r = await api.post<{ reply: string; engine?: string }>('/ai/chat', {
         message, eventId, conversationHistory: history, tzOffset: new Date().getTimezoneOffset(),
       });
-      setMsgs((m) => [...m, { role: 'assistant', content: r.reply }]);
+      setMsgs((m) => [...m, { role: 'assistant', content: r.reply, engine: r.engine }]);
     } catch (e) {
       setMsgs((m) => [...m, { role: 'assistant', content: e instanceof Error ? e.message : "Sorry, I couldn't answer that just now." }]);
     } finally {
@@ -54,7 +56,7 @@ export function AskMilkar({ eventId, eventName, onClose }: { eventId: string; ev
           )}
           {msgs.map((m, i) => (
             <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-              <p {...(m.role === 'user' ? { 'data-notranslate': true } : {})}
+              <p {...(m.role === 'user' || m.engine === 'bedrock' ? { 'data-notranslate': true } : {})}
                 className={`max-w-[85%] text-sm whitespace-pre-line rounded-2xl px-3 py-2 ${m.role === 'user' ? 'bg-indigo-600 text-white rounded-br-md' : 'bg-gray-100 text-gray-800 rounded-bl-md'}`}>
                 {m.content}
               </p>

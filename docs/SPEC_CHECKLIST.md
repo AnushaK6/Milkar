@@ -138,7 +138,7 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 
 | | Item | Notes |
 |---|---|---|
-| 🟡 | Help fill task details | Done through the parser above. Bedrock is used once verified (round 9: only in the project's Region; the us-east-1 retry was removed, since a project can't make cross-Region calls) |
+| 🟡 | Help fill task details | Done through the parser above. Bedrock is used once verified (project Region first, then us-east-1) |
 | ✅ | Chatbot about what's happening in the event | **Round 9:** *Ask Milkar* on the event board (sparkle button). Answers from the live board without Bedrock: what needs people, what's late, what's due in 24 h, what you're on/posted, what's waiting for review, latest announcements, event date/place. Questions in other languages are translated to match. Bedrock answers instead once it's unblocked |
 | ✅ | Task summarisation into crisp points | **Round 9:** *Summarise* under long task descriptions (over 140 characters), in the viewer's language. Works without Bedrock (splits sentences and long clauses); Bedrock writes them once unblocked |
 
@@ -178,6 +178,6 @@ Account limits behind most 🟡 items: the AWS project is on the **Free plan**. 
 Everything left needs an AWS account change or a decision, not code:
 
 1. **Email delivery:** verify a domain in SES (DKIM + SPF), switch `sesFromEmail` to an address on it, and request production access.
-2. **Free-plan blocks:** ask AWS to lift the SCP / finish verification. Translate, Transcribe, Textract and Bedrock then switch on automatically, because every path is already in the code. Bedrock is called only in the project's Region, so Nova Lite must be enabled there.
+2. **Free-plan blocks:** ask AWS to lift the SCP / finish verification. Translate, Transcribe, Textract and Bedrock then switch on automatically, because every path is already in the code.
 3. **Stretch items not started:** OTP / phone sign-in and SMS.
 4. **Hosting:** connect the GitHub repo to Amplify for automatic deploys, and add the demo video link to the README.

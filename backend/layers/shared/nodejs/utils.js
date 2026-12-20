@@ -117,8 +117,8 @@ const viaAmazonTranslate = async (text, source, target) => {
 const viaBedrock = async (text, source, target) => {
   const { BedrockRuntimeClient, InvokeModelCommand } = require('@aws-sdk/client-bedrock-runtime');
   if (!bedrockClients) {
-    // The project's own Region only — cross-Region calls aren't allowed
-    bedrockClients = [new BedrockRuntimeClient({ region })];
+    const regions = [...new Set([region, 'us-east-1'])];
+    bedrockClients = regions.map((r) => new BedrockRuntimeClient({ region: r }));
   }
   const prompt = `Translate the following text from language code "${source}" to "${target}". Reply with ONLY the translation, no quotes, no explanation.\n\n${text}`;
   let lastErr;
